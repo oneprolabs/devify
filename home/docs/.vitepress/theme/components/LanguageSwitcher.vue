@@ -3,6 +3,7 @@
     <button
       @click="toggleDropdown"
       class="language-button"
+      :aria-expanded="isOpen"
       :title="currentLang === 'zh-CN' ? '切换语言' : 'Switch Language'"
     >
       <!-- Language icon -->
@@ -49,6 +50,7 @@
           :href="lang.link"
           class="dropdown-item"
           :class="{ 'active': currentLang === lang.code }"
+          :aria-current="currentLang === lang.code ? 'true' : undefined"
           @click="isOpen = false"
         >
           <span class="item-flag">{{ lang.flag }}</span>
@@ -63,17 +65,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useData } from 'vitepress'
 
-// Safely get path from useData
-let path = ref('/')
-try {
-  const data = useData()
-  if (data && data.path && typeof data.path === 'object' && 'value' in data.path) {
-    path = data.path
-  }
-} catch (e) {
-  // Fallback if useData fails - path already initialized to '/'
-}
-
+const { lang: currentLang } = useData()
 const isOpen = ref(false)
 const dropdownRef = ref(null)
 
@@ -82,45 +74,9 @@ const languages = [
   { code: 'en-US', label: 'English', flag: '🇺🇸', link: '/en/' }
 ]
 
-const currentLang = computed(() => {
-  // Use path to determine current language (most reliable)
-  // path.value will be like '/zh/' or '/en/' or '/zh/guide/...' or '/en/guide/...'
-  try {
-    if (!path) {
-      return 'zh-CN'
-    }
-
-    // Check if path is a ref object with value property
-    if (typeof path !== 'object' || path === null) {
-      return 'zh-CN'
-    }
-
-    // Safely access path.value
-    const currentPath = (path && typeof path.value !== 'undefined') ? path.value : ''
-    if (!currentPath || typeof currentPath !== 'string') {
-      return 'zh-CN'
-    }
-
-    if (currentPath.startsWith('/en')) {
-      return 'en-US'
-    }
-    // Default to Chinese (zh-CN) for '/zh' paths or root locale
-    return 'zh-CN'
-  } catch (e) {
-    // Fallback to Chinese if any error occurs
-    return 'zh-CN'
-  }
-})
-
-const currentFlag = computed(() => {
-  try {
-    const langCode = currentLang?.value || 'zh-CN'
-    const foundLang = languages.find(l => l.code === langCode)
-    return foundLang ? foundLang.flag : '🌐'
-  } catch (e) {
-    return '🌐'
-  }
-})
+const currentFlag = computed(
+  () => languages.find((lang) => lang.code === currentLang.value)?.flag
+)
 
 const toggleDropdown = () => {
   isOpen.value = !isOpen.value

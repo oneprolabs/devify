@@ -1,169 +1,144 @@
 export const getHomeEnContent = () => ({
   heroData: {
-    badge: 'WhatsApp + Email → Structured Enterprise Knowledge',
+    badge: 'Email forwarding · Desktop beta',
     githubUrl: 'https://github.com/cloud2ai/devify',
-    title: 'Your Team\'s Best Knowledge Is Trapped in Chat.<br>Devify Gets It Out.',
-    subtitle: 'Customer feedback, engineering decisions, negotiated terms — the conversations where real work happens don\'t live in your docs. Devify turns WhatsApp and email threads into structured records that flow straight into the tools your team already uses.',
+    title: 'Collect your chats.<br>Give your agent context.',
+    subtitle: 'Bring local chat records together, organize them by conversation, and give your AI agent access through AImyChats Skill. Use the web app to analyze records you forward by email.',
     points: [
-      {
-        icon: 'unified',
-        text: 'One inbox for WhatsApp, Slack, Teams, and email'
-      },
-      {
-        icon: 'ai',
-        text: 'Reads screenshots and logs, not just text'
-      },
-      {
-        icon: 'search',
-        text: 'Every conversation becomes the same structured format'
-      },
-      {
-        icon: 'process',
-        text: 'Structured results sync straight into Jira or Feishu Bitable'
-      }
+      { icon: 'unified', text: 'Forward selected records by email' },
+      { icon: 'search', text: 'Search your saved history' },
+      { icon: 'ai', text: 'Give your agent access to permitted records' },
+      { icon: 'process', text: 'Connect to the agent you already use' }
     ],
-    primaryButtonText: 'Start for Free',
+    primaryButtonText: 'Start on the Web',
     primaryButtonLink: 'https://app.aimychats.com/register',
     secondaryButtonText: 'See How It Works',
-    secondaryButtonLink: '/#features',
+    secondaryButtonLink: '/en/#features',
     carouselSlides: [
       {
-        image: '/images/unified-inbox-en.png',
-        alt: 'Email, WhatsApp, WeChat — all flowing into one AI inbox',
-        title: 'Every Platform. One Inbox.',
-        description:
-          'Gmail, WhatsApp, WeChat — all your conversations flow into a single AI-powered archive, organized automatically',
-        highlights: ['Multi-platform', 'AI-powered']
+        image: '/images/desktop/whatsapp-chats-en.webp',
+        alt: 'WhatsApp conversations and source messages in the AImyChats desktop app, using sample data',
+        title: 'Desktop beta · Collect and organize chats',
+        description: 'Bring local messages from supported chat tools into a searchable conversation view. Shown here with WhatsApp.'
       },
       {
-        image: '/images/dashboard-list-en.png',
-        alt: 'AImyChats - Unified conversation dashboard',
-        title: 'All Your Conversations, One Place',
-        description:
-          'Email threads, WhatsApp chats, WeChat exports — unified and searchable in a single dashboard',
-        highlights: ['Unified inbox', 'Instant search']
+        image: '/images/desktop/whatsapp-backup-en.webp',
+        alt: 'Backup schedule settings in the AImyChats desktop app',
+        title: 'Desktop beta · Optional backups',
+        description: 'Choose what to upload and when, so important conversations stay available later.'
       },
       {
-        image: '/images/ai-analysis-feature.png',
-        alt: 'AI extracts summaries, action items, and key decisions',
-        title: 'AI Extracts What Actually Matters',
-        description:
-          'Every conversation automatically summarized, key decisions highlighted, action items pulled out — no manual reading needed',
-        highlights: ['Auto summary', 'Structured output']
+        image: '/images/desktop/agent-skills-en.webp',
+        alt: 'Agent Skills installation options in the AImyChats desktop app',
+        title: 'Desktop beta · Give your agent context',
+        description: 'Use the AImyChats Skill in Codex CLI, Claude Code, OpenCode, or WorkBuddy to read the records you allow.'
+      },
+      {
+        image: '/images/console/forwarded-chats-en.webp',
+        alt: 'Email conversations, an AI summary, and to-dos in the AImyChats web console, using sample data',
+        title: 'Web app · Email forwarding and AI analysis',
+        description: 'Send selected records to your personal inbox and review AI summaries, to-dos, and original content in the console.'
       }
     ],
-    imageSrc: '/images/dashboard-list-en.png',
-    imageAlt: 'AImyChats product screenshot',
     features: []
   },
   howItWorksData: {
-    title: 'From Scattered Chat to Structured Knowledge',
-    subtitle: 'The same four steps behind every conversation Devify processes',
+    title: 'Desktop beta · From local chats to your agent',
+    subtitle: 'AImyChats organizes local chat records into conversations your agent can search and read. You choose what to back up and whether to grant agent access.',
     steps: [
       {
-        icon: 'email',
-        title: 'Collect — one inbox for every channel',
-        description:
-          'WhatsApp, Slack, Teams, Gmail, Outlook — forward or connect any of them to a single address. No per-platform integration to build or maintain.'
-      },
-      {
-        icon: 'ai',
-        title: 'Understand — text and screenshots alike',
-        description:
-          'A large share of what matters in a conversation isn\'t text — it\'s a screenshot of an error, a log, a quote. Devify\'s AI reads both and builds the full context.'
-      },
-      {
         icon: 'dashboard',
-        title: 'Standardize — the same shape, regardless of who wrote it',
-        description:
-          'Some people write a full paragraph; some send five screenshots and no context. Devify turns every conversation into the same structured shape — summary, key points, action items.'
+        title: 'Collect and organize chats',
+        description: 'Connect a supported chat tool, such as WhatsApp. The desktop beta reads messages on your device and groups them by conversation.'
+      },
+      {
+        icon: 'backup',
+        title: 'Choose what to back up',
+        description: 'When you enable backups, the chats and history you select are uploaded to your configured server on your schedule.'
       },
       {
         icon: 'integration',
-        title: 'Integrate — into the workflow you already have',
-        description:
-          'Structured results sync into Jira, Feishu Bitable, or wherever your team already tracks work — so captured knowledge keeps compounding instead of sitting in an archive.'
+        title: 'Connect your AI agent',
+        description: 'Eligible beta accounts can install the AImyChats Skill for a supported agent to read permitted records locally.'
+      },
+      {
+        icon: 'ai',
+        title: 'Use chats as agent context',
+        description: 'Ask your agent to find a decision, summarize a discussion, or review follow-ups using the source messages. Where it processes that content depends on your model and configuration.'
       }
     ]
   },
   featuresData: {
-    title: 'Your Conversations, Finally Under Control',
-    subtitle: 'Unified inbox · AI that reads images · Permanent cloud archive',
+    title: 'Organize, keep, and use your chat history',
+    subtitle: 'The web app analyzes forwarded records. The desktop beta collects local chats, offers optional backups, and makes permitted records available to your agent.',
     features: [
       {
-        icon: 'backup',
-        title: 'Every Platform, One Place',
-        description:
-          'Stop switching between Gmail, WhatsApp, and WeChat to piece together what happened. One forward and everything lives in one searchable archive — organized automatically.'
+        icon: 'ai',
+        title: 'Web app · Email forwarding',
+        description: 'Use the sharing options in your chat app or mail client to send selected messages and images to your AImyChats inbox.'
       },
       {
         icon: 'search',
-        title: 'Find Anything in Seconds',
-        description:
-          "Not just keyword search. Multi-dimensional retrieval across senders, dates, topics, and platforms. That contract detail from 18 months ago? Found before you finish typing."
-      },
-      {
-        icon: 'image',
-        title: 'AI That Reads Your Screenshots',
-        description:
-          'Price quotes, contract snapshots, design files, data charts — if it was sent as an image, AI can read it. Screenshot content becomes searchable, summarizable, and actionable.'
+        title: 'Web app · AI analysis and search',
+        description: 'Review summaries, tags, and to-dos. Search your archive and open the original text and attachments.'
       },
       {
         icon: 'backup',
-        title: 'Permanent Archive, Zero Maintenance',
-        description:
-          'WhatsApp media expires. Phones get replaced. Email inboxes get cleared. AImyChats keeps everything indefinitely in the cloud — access it anytime, from any device.'
+        title: 'Desktop beta · Local chats and backup',
+        description: 'Browse conversations collected from supported tools. When you want to keep a backup, choose the chats, date range, and schedule.'
+      },
+      {
+        icon: 'integration',
+        title: 'Desktop beta · Agent Skills',
+        description: 'Give your agent access to permitted chats, existing to-dos, and reports. Ask it to review decisions, commitments, or next steps.'
       }
     ]
   },
   useCasesData: {
-    title: 'Built for Teams, Not Just Inboxes',
-    subtitle: 'Wherever your team\'s real work happens in chat, Devify turns it into something the whole organization can use',
+    title: 'What your personal agent can do with your chats',
+    subtitle: 'Give your agent the original messages it needs to help with your work.',
     useCases: [
       {
         icon: 'team',
-        role: 'Engineering Teams',
-        subtitle: 'Every bug investigation, captured — not re-solved twice',
-        description:
-          'The incident chatter in Slack or WhatsApp holds the real root-cause discussion. Devify turns it into a structured record the next on-call engineer can actually find.',
+        role: 'Engineering teams',
+        subtitle: 'Pick up where the discussion left off',
+        description: 'Before a project review, ask your agent to find the discussions and decisions behind a change.',
         benefits: [
-          'Screenshots, logs, and error messages auto-extracted',
-          'Structured issue synced straight to Jira',
-          'Search past incidents instead of re-investigating them',
-          'Context survives even after the original chat is gone'
+          'Find past discussions by keyword',
+          'Review decisions against the source messages',
+          'List open follow-ups',
+          'Prepare a project update'
         ]
       },
       {
         icon: 'support',
-        role: 'Customer Success Teams',
-        subtitle: 'Every customer commitment, on record',
-        description:
-          'Feature requests, complaints, and promises live in WhatsApp threads and forwarded emails. Devify keeps them structured and attributable, instead of buried in one person\'s inbox.',
+        role: 'Customer success teams',
+        subtitle: 'Track what you promised a customer',
+        description: 'Before your next call, ask your agent to review the customer conversation and list commitments and open questions.',
         benefits: [
-          'Customer feedback auto-summarized and tagged',
-          'Commitments and deadlines extracted automatically',
-          'Synced to your CRM or ticketing system',
-          'Full history searchable across every customer'
+          'Back up selected customer conversations',
+          'Find the wording of a request',
+          'Review commitments and deadlines',
+          'Prepare follow-up questions'
         ]
       },
       {
         icon: 'lawyer',
-        role: 'Compliance & Legal Teams',
-        subtitle: 'A defensible record, without changing how anyone communicates',
-        description:
-          'Regulated communication scattered across chat apps is a liability, not an asset. Devify captures it as structured, timestamped records without asking teams to adopt a new tool.',
+        role: 'Compliance and legal teams',
+        subtitle: 'Reconstruct a conversation in order',
+        description: 'Ask your agent to organize a permitted conversation into a timeline, then check important details in the original messages.',
         benefits: [
-          'Communication captured with full context and timestamps',
-          'No new app to adopt — forwarding an email is enough',
-          'Structured records exportable for audit',
-          'Self-hosted option for full data residency control'
+          'Choose which conversations to back up',
+          'Review the original timestamps',
+          'Summarize key points in order',
+          'Check the messages that support the summary'
         ]
       }
     ]
   },
   pricingData: {
-    title: 'Simple, Honest Pricing',
-    subtitle: 'Start free. Upgrade when you need more.',
+    title: 'Web Service Pricing',
+    subtitle: 'These plans cover the current email forwarding, archiving, and AI analysis service. Desktop backup and Agent Skills are in beta. General availability and pricing will be announced separately.',
     featuredLabel: 'Most Popular',
     plans: [
       {
@@ -294,7 +269,7 @@ export const getHomeEnContent = () => ({
   },
   footerData: {
     companyName: 'AImyChats',
-    companyDescription: 'AI-powered conversation archive. Never lose an important message again.',
+    companyDescription: 'Collect and organize chat history for the AI agent you already use.',
     copyright: '',
     productTitle: 'Product',
     resourceTitle: 'Resources',
@@ -304,23 +279,23 @@ export const getHomeEnContent = () => ({
       { icon: 'github', url: 'https://github.com/cloud2ai/devify', name: 'GitHub' }
     ],
     productLinks: [
-      { text: 'Features', url: '/#features' },
-      { text: 'Pricing', url: '/#pricing' }
+      { text: 'Features', url: '/en/#features' },
+      { text: 'Pricing', url: '/en/#pricing' }
     ],
     resourceLinks: [
-      { text: 'FAQ', url: '/en/faq' },
-      { text: 'Quick Guide', url: '/en/guide/getting-started' }
+      { text: 'FAQ', url: '/en/faq.html' },
+      { text: 'Quick Guide', url: '/en/guide/getting-started.html' }
     ],
     companyLinks: [
       { text: 'Open-Source Deployment', mailto: { user: 'opensource', domain: 'oneprocloud.com' } },
       { text: 'Technical Support', mailto: { user: 'support', domain: 'oneprocloud.com' } }
     ],
     aboutLinks: [
-      { text: 'About Us', url: '/en/about' }
+      { text: 'About Us', url: '/en/#about' }
     ],
     legalLinks: [
-      { text: 'Privacy', url: '/en/privacy' },
-      { text: 'Terms', url: '/en/terms' }
+      { text: 'Privacy', url: '/en/privacy.html' },
+      { text: 'Terms', url: '/en/terms.html' }
     ]
   }
 })

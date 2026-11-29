@@ -59,6 +59,22 @@
           <p class="text-gray-600 leading-relaxed max-w-sm">
             {{ step.description }}
           </p>
+          <a
+            v-if="step.screenshot"
+            :href="step.screenshot.src"
+            class="step-screenshot mt-auto block w-full max-w-sm pt-5"
+            target="_blank"
+            rel="noopener"
+          >
+            <img
+              class="h-auto w-full rounded-xl border border-slate-200"
+              :src="step.screenshot.src"
+              :alt="step.screenshot.alt"
+              :width="step.screenshot.width"
+              :height="step.screenshot.height"
+              loading="lazy"
+            />
+          </a>
         </div>
       </div>
     </div>
@@ -103,6 +119,11 @@ const formattedTitleMobile = computed(() => {
 .how-it-works-wrapper {
   position: relative;
   background: #f8fafc;
+}
+
+.step-screenshot:focus-visible img {
+  outline: 2px solid var(--vp-c-brand-darker);
+  outline-offset: 3px;
 }
 
 </style>

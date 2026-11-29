@@ -2,19 +2,20 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'AImyChats',
-  description: 'AI-Powered Conversation Management Platform',
+  description: 'Email forwarding, chat backup, and personal context for your AI agent',
 
   locales: {
     root: {
       label: 'English',
       lang: 'en-US',
+      link: '/en/',
       title: 'AImyChats',
-      description: 'AI-Powered Conversation Hub',
+      description: 'Collect and organize chat history for your personal AI agent, or analyze records forwarded by email.',
       themeConfig: {
         nav: [
-          { text: 'Home', link: '/' },
-          { text: 'Features', link: '/#features' },
-          { text: 'Pricing', link: '/#pricing' },
+          { text: 'Home', link: '/en/' },
+          { text: 'Features', link: '/en/#features' },
+          { text: 'Pricing', link: '/en/#pricing' },
           { text: 'Self-Hosting', link: '/en/self-hosting/deployment/overview' },
           { text: 'User Guide', link: '/en/guide/console' },
           { text: 'GitHub', link: 'https://github.com/cloud2ai/devify' }
@@ -72,7 +73,7 @@ export default defineConfig({
       label: '中文',
       lang: 'zh-CN',
       title: 'AImyChats',
-      description: '微信聊天备份 + AI 智能助手',
+      description: '通过邮件转发整理聊天。桌面内测版支持本地查阅、可选备份和 Agent Skills。',
       themeConfig: {
         nav: [
           { text: '首页', link: '/zh/' },

@@ -1,7 +1,11 @@
 <template>
   <div class="carousel-wrapper relative">
     <!-- Carousel Container -->
-    <div class="carousel-container relative overflow-hidden rounded-xl shadow-2xl border border-gray-200 bg-white">
+    <div
+      class="carousel-container relative overflow-hidden rounded-xl shadow-2xl border border-gray-200 bg-white"
+      @focusin="pauseWhileFocused"
+      @focusout="resumeAfterFocusLeaves"
+    >
       <!-- Slides -->
       <div
         class="carousel-slides"
@@ -11,6 +15,7 @@
           v-for="(slide, index) in slides"
           :key="index"
           class="carousel-slide"
+          :aria-hidden="index !== currentIndex"
         >
           <img
             :src="slide.image"
@@ -18,9 +23,10 @@
             class="w-full h-auto"
             loading="lazy"
             role="button"
-            tabindex="0"
+            :tabindex="index === currentIndex ? 0 : -1"
             @click="openLightbox(slide)"
             @keyup.enter="openLightbox(slide)"
+            @keydown.space.prevent="openLightbox(slide)"
           />
           <div v-if="slide.title || slide.description" class="carousel-caption">
             <h3 v-if="slide.title" class="carousel-title">{{ slide.title }}</h3>
@@ -123,6 +129,8 @@ const currentIndex = ref(0)
 const isLightboxOpen = ref(false)
 const activeSlide = ref(null)
 let autoplayTimer = null
+let hasFocus = false
+
 const nextSlide = () => {
   if (!props.slides || props.slides.length === 0) return
   if (props.loop) {
@@ -148,14 +156,30 @@ const goToSlide = (index) => {
   resetAutoplay()
 }
 
-const resetAutoplay = () => {
+const stopAutoplay = () => {
   if (autoplayTimer) {
     clearInterval(autoplayTimer)
+    autoplayTimer = null
   }
-  if (props.autoplay && props.slides.length > 1) {
-    autoplayTimer = setInterval(() => {
-      nextSlide()
-    }, props.interval)
+}
+
+const resetAutoplay = () => {
+  stopAutoplay()
+  if (props.autoplay && props.slides.length > 1 &&
+      !hasFocus && !isLightboxOpen.value) {
+    autoplayTimer = setInterval(nextSlide, props.interval)
+  }
+}
+
+const pauseWhileFocused = () => {
+  hasFocus = true
+  stopAutoplay()
+}
+
+const resumeAfterFocusLeaves = (event) => {
+  if (!event.currentTarget.contains(event.relatedTarget)) {
+    hasFocus = false
+    resetAutoplay()
   }
 }
 
@@ -204,19 +228,16 @@ const toggleBodyScroll = (locked) => {
 
 watch(isLightboxOpen, (open) => {
   toggleBodyScroll(open)
+  resetAutoplay()
 })
 
 onMounted(() => {
-  if (props.autoplay && props.slides.length > 1) {
-    resetAutoplay()
-  }
+  resetAutoplay()
   window.addEventListener('keydown', handleKeydown)
 })
 
 onUnmounted(() => {
-  if (autoplayTimer) {
-    clearInterval(autoplayTimer)
-  }
+  stopAutoplay()
   window.removeEventListener('keydown', handleKeydown)
   toggleBodyScroll(false)
 })

@@ -21,6 +21,6 @@ const { heroData, featuresData, howItWorksData, useCasesData, pricingData, conta
 <HowItWorks v-bind="howItWorksData" />
 <UseCases v-bind="useCasesData" />
 <Pricing v-bind="pricingData" />
-<OpenSourceBanner github-url="https://github.com/cloud2ai/devify" />
+<OpenSourceBanner id="about" github-url="https://github.com/cloud2ai/devify" />
 <ContactSection v-bind="contactData" />
 <Footer v-bind="footerData" />

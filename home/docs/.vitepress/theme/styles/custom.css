@@ -40,6 +40,12 @@
   color: #6366f1 !important;
 }
 
+@media (min-width: 768px) and (max-width: 959px) {
+  .VPNavBar:lang(en) .VPNavBarMenuLink {
+    padding-inline: 6px;
+  }
+}
+
 /* Site title */
 .VPNavBarTitle a {
   color: #0f172a !important;

@@ -6,7 +6,6 @@ layout: page
 import Hero from '../.vitepress/theme/components/Hero.vue'
 import Features from '../.vitepress/theme/components/Features.vue'
 import HowItWorks from '../.vitepress/theme/components/HowItWorks.vue'
-import WeChatGuide from '../.vitepress/theme/components/WeChatGuide.vue'
 import UseCases from '../.vitepress/theme/components/UseCases.vue'
 import OpenSourceBanner from '../.vitepress/theme/components/OpenSourceBanner.vue'
 import Pricing from '../.vitepress/theme/components/Pricing.vue'
@@ -14,191 +13,220 @@ import ContactSection from '../.vitepress/theme/components/ContactSection.vue'
 import Footer from '../.vitepress/theme/components/Footer.vue'
 
 const heroData = {
-  badge: '微信记录永不丢失 · AI 智能整理 · 秒速找回',
+  badge: '网页版邮件转发 · 桌面客户端内测',
   githubUrl: 'https://github.com/cloud2ai/devify',
-  title: '微信聊天记录<br>再也不会消失了',
-  subtitle: '图片 30 天过期？换手机记录全没？一封转发邮件，AI 自动归档整理，永久保存，什么时候找都能找到。',
+  title: 'AI Ready 的个人聊天记录<br>让 Agent 用上你的上下文',
+  subtitle: '网页版通过邮件整理你选中的聊天记录。桌面内测版在你的设备上读取记录，由你决定是否备份、是否让个人 Agent 使用。',
   points: [
-    {
-      icon: 'unified',
-      text: '微信、邮件、WhatsApp 聊天记录统一归档'
-    },
-    {
-      icon: 'ai',
-      text: 'AI 识别截图文字、表格、图片内容'
-    },
-    {
-      icon: 'search',
-      text: '三年前的消息，几个字就能找到'
-    },
-    {
-      icon: 'process',
-      text: '转发 → 自动处理 → 永久保存'
-    }
+    { icon: 'unified', text: '通过邮件转发选中的记录' },
+    { icon: 'search', text: '随时检索已备份的记录' },
+    { icon: 'ai', text: '让 Agent 读取获准的资料' },
+    { icon: 'process', text: '接入你已在用的 Agent 平台' }
   ],
-  primaryButtonText: '免费开始使用',
+  primaryButtonText: '免费使用网页版',
   primaryButtonLink: 'https://app.aimychats.com/register',
   secondaryButtonText: '查看功能介绍',
   secondaryButtonLink: '/zh/#features',
   carouselSlides: [
     {
-      image: '/images/wechat-pain-zh.png',
-      alt: '微信图片过期示意图',
-      title: '你是否也有这个烦恼？',
-      description: '微信图片 30 天后在电脑端消失，换手机聊天记录丢失，重要信息再也找不回来',
-      highlights: ['图片过期', '记录丢失']
+      image: '/images/console/forwarded-chats-zh.webp',
+      alt: 'AImyChats 网页版的邮件会话列表、AI 摘要和待办（示例数据）',
+      title: '网页版 · 邮件转发与 AI 分析',
+      description: '将选中的聊天、邮件或截图发到专属邮箱，在控制台查看 AI 摘要、待办和原文。'
     },
     {
-      image: '/images/dashboard-list-zh.png',
-      alt: 'AImyChats 产品截图 - 聊天记录列表',
-      title: '所有聊天记录，一个地方管起来',
-      description: '微信、邮件、WhatsApp 全部汇聚到同一个界面，永久保存，智能搜索随时可用',
-      highlights: ['统一管理', '秒速查找']
+      image: '/images/desktop/whatsapp-chats-zh.webp',
+      alt: 'AImyChats 桌面内测版的会话列表和消息（示例数据）',
+      title: '桌面内测 · 本地查阅聊天',
+      description: '读取你设备上已有的聊天记录，按关键词查找消息并回看上下文。'
     },
     {
-      image: '/images/ai-analysis-feature.png',
-      alt: 'AI 智能分析示意图',
-      title: 'AI 自动提炼关键信息',
-      description: '每条聊天记录自动生成摘要、提取待办、识别图片内容，不再需要手动翻阅',
-      highlights: ['自动摘要', '图文理解']
+      image: '/images/desktop/whatsapp-backup-zh.webp',
+      alt: 'AImyChats 桌面客户端的备份周期设置',
+      title: '桌面内测 · 按需备份',
+      description: '由你选择是否上传、备份哪些会话以及何时备份，让重要记录日后仍可查阅。'
+    },
+    {
+      image: '/images/desktop/agent-skills-zh.webp',
+      alt: 'AImyChats 桌面客户端的 Agent Skills 安装入口',
+      title: '桌面内测 · 接入个人 Agent',
+      description: '通过 AImyChats Skill 让 Codex CLI、Claude Code、OpenCode 或 WorkBuddy 读取授权内容。'
     }
   ],
-  imageSrc: '/images/dashboard-list-zh.png',
-  imageAlt: 'AImyChats 产品截图 - 列表页面',
   features: []
 }
 
-const howItWorksData = {
-  title: '三步搞定，一分钟上手',
-  subtitle: '不需要装插件，不需要授权微信，转发就能用',
+const emailForwardingData = {
+  title: '网页版 · 三步处理转发的聊天记录',
+  subtitle: '使用聊天应用自带的选择和分享功能，按需转发聊天、邮件或截图。',
   steps: [
     {
+      icon: 'dashboard',
+      title: '选中要处理的内容',
+      description: '在原应用选择你要保存或整理的消息、邮件和图片。'
+    },
+    {
       icon: 'email',
-      title: '转发聊天记录到专属邮箱',
-      description: '在微信里选择「更多」→「通过邮件发送」，或者截图后直接发邮件。发到您的专属 AI 邮箱，系统自动接收。'
+      title: '转发到你的专属邮箱',
+      description: '通过邮件发送选中的内容。收件地址可在网页版账户设置中找到。'
     },
     {
       icon: 'ai',
-      title: 'AI 自动识别与分析',
-      description: 'AI 自动提取关键信息、生成摘要、读懂图片内容，帮您识别重要待办和决策点，省去手动整理的时间。'
-    },
+      title: '在网页版查看结果',
+      description: '服务端分析转发的图文，生成摘要、标签和待办。你可以搜索记录并查看原文和附件。'
+    }
+  ]
+}
+
+const howItWorksData = {
+  title: '桌面客户端（内测中）',
+  subtitle: '直接读取本机聊天工具中的记录，自动按会话整理。是否上传备份、是否授权 Agent 在本机读取，由你分别决定。',
+  steps: [
     {
       icon: 'dashboard',
-      title: '永久存档，随时搜索',
-      description: '所有记录安全保存在云端，支持全文检索。换手机、清缓存都不影响。三年前的沟通细节，几秒就能找到。'
+      title: '连接聊天工具，查阅本地记录',
+      description: '连接客户端支持的聊天工具，例如 WhatsApp，即可搜索和查看本机已有的聊天。仅查阅时无需上传记录。',
+      screenshot: {
+        src: '/images/desktop/whatsapp-chats-zh.webp',
+        alt: '客户端按会话展示本地聊天记录（WhatsApp 示例）',
+        width: 1320,
+        height: 530
+      }
+    },
+    {
+      icon: 'email',
+      title: '选择是否上传备份',
+      description: '启用备份后，选定的会话和历史范围会按你设置的周期上传到配置的服务端。',
+      screenshot: {
+        src: '/images/desktop/whatsapp-backup-zh.webp',
+        alt: '客户端设置备份方式和周期的页面',
+        width: 1320,
+        height: 530
+      }
+    },
+    {
+      icon: 'integration',
+      title: '按需授权 Agent 读取',
+      description: '有权限的内测账号可安装 AImyChats Skill，让 Agent 在本机读取授权记录。Agent 调用模型时，内容的处理位置取决于你使用的模型和配置。',
+      screenshot: {
+        src: '/images/desktop/agent-skills-zh.webp',
+        alt: '客户端为支持的 Agent 安装 AImyChats Skill 的页面',
+        width: 1320,
+        height: 530
+      }
     }
   ]
 }
 
 const featuresData = {
-  title: '解决微信用户最头疼的四个问题',
-  subtitle: '不只是备份，是真正让信息变得可用',
+  title: '整理、留存和使用你的聊天记录',
+  subtitle: '网页版处理你主动转发的内容，桌面内测版提供本地查阅、备份和 Agent Skills。',
   features: [
     {
-      icon: 'backup',
-      title: '图片永不过期，记录永不丢失',
-      description: '微信图片 30 天后在电脑端消失，换手机聊天记录经常找不回来。AImyChats 让所有内容永久保存在云端，图片、文件、截图一个都不少。'
+      icon: 'ai',
+      title: '网页版 · 邮件转发与图文分析',
+      description: '把文字和图片转发到专属邮箱，查看 AI 摘要、标签和待办。启用「发票管家」后，还能识别邮件发票，按报销组整理。'
     },
     {
       icon: 'search',
-      title: '找一条消息只需要几个字',
-      description: '不用再一条条往上翻，不用记得是哪天说的。输入关键词，跨平台、跨时间、跨联系人，瞬间定位到那句话。'
-    },
-    {
-      icon: 'image',
-      title: '截图里的内容也能被 AI 读懂',
-      description: '客户发来的报价截图、合同条款、设计稿、数据图表——AI 全部能识别和理解，让截图里的信息真正变得可搜索、可分析。'
+      title: '网页版 · 搜索归档',
+      description: '按关键词查找转发过的会话，在控制台核对原文和附件。'
     },
     {
       icon: 'backup',
-      title: '微信、邮件、WhatsApp 一站管理',
-      description: '不同客户用不同平台沟通？AImyChats 把所有渠道的记录统一归档，不再需要在多个 App 间来回切换找信息。'
+      title: '桌面内测 · 本地查阅与备份',
+      description: '在本机查找聊天。希望长期留存时，可自行选择会话、备份范围和周期。'
+    },
+    {
+      icon: 'integration',
+      title: '桌面内测 · Agent Skills',
+      description: '在你常用的 Agent 中使用获准的聊天、待办和报告，整理进展或找出需要跟进的承诺。'
     }
   ]
 }
 
 const useCasesData = {
-  title: '哪些人最需要 AImyChats？',
-  subtitle: '只要你有重要的微信沟通需要留存，这个工具就是为你准备的',
+  title: '你的个人 Agent 可以用聊天做什么？',
+  subtitle: '从你授权的聊天记录开始，整理下一步、核对沟通细节。',
   useCases: [
     {
       icon: 'sales',
       role: '销售 / 客户经理',
-      subtitle: '客户说过的每句话都有据可查',
-      description: '客户在微信里谈的价格、需求、承诺，AI 自动整理成结构化记录，追责有凭据，复盘有数据。',
+      subtitle: '跟进客户答应过的事',
+      description: '拜访前，把客户会话交给你常用的 Agent，核对需求、承诺和下次要确认的事项。',
       benefits: [
-        '客户沟通全程自动归档',
-        '需求变更有据可查',
-        '截图合同条款自动识别',
-        '秒级搜索任意历史沟通'
+        '备份重要客户会话',
+        '找回需求变更的原文',
+        '梳理承诺和期限',
+        '整理下次跟进清单'
       ]
     },
     {
       icon: 'team',
       role: '项目经理',
-      subtitle: '群聊里的决策不再石沉大海',
-      description: '项目群消息多、变更频繁、容易漏信息。AI 自动提炼每次讨论的关键决策、待办事项、责任人。',
+      subtitle: '从项目群提取下一步',
+      description: '让 Agent 阅读获准的项目讨论，整理本周决定、负责人和待确认事项。',
       benefits: [
-        '群聊讨论自动结构化整理',
-        '需求变更历史可追溯',
-        '待办事项自动提取',
-        '多个项目群统一管理'
+        '汇总讨论结果',
+        '查看决定的原文',
+        '找出未处理的事项',
+        '为项目同步做准备'
       ]
     },
     {
       icon: 'lawyer',
       role: '律师 / 顾问',
-      subtitle: '每条沟通记录都是潜在证据',
-      description: '客户咨询、合同谈判、案件沟通分散在微信和邮件里。AI 自动结构化整理，关键内容一搜即达。',
+      subtitle: '按时间核对沟通经过',
+      description: '备份需要留存的会话。复盘时让 Agent 按时间梳理讨论，再回到原消息核对细节。',
       benefits: [
-        '多平台沟通统一归档',
-        '图片证据内容 AI 识别',
-        '关键条款和承诺自动提炼',
-        '永久可查的历史记录'
+        '备份选定会话',
+        '定位关键沟通节点',
+        '整理时间线',
+        '核对原文和日期'
       ]
     },
     {
       icon: 'team',
       role: '企业高管',
-      subtitle: '跨平台沟通全局一览',
-      description: '内部协作、客户沟通、合作谈判分散在微信、邮件多个渠道。AImyChats 让所有信息汇聚到一处，决策有迹可循。',
+      subtitle: '准备会前资料与进度回顾',
+      description: '让自己的 Agent 结合获准的会话、待办和已有报告，整理近期进展与需要决策的问题。',
       benefits: [
-        '跨渠道沟通统一管理',
-        '重要决策永久留存',
-        '多场景 AI 分析（项目 / 客户 / 内部）',
-        '快速追溯任意决策背景'
+        '读取已有报告',
+        '梳理决定和进度',
+        '识别需要关注的问题',
+        '保留原文依据'
       ]
     },
     {
       icon: 'doctor',
       role: '医生 / 咨询师',
-      subtitle: '患者沟通完整留存，随时可查',
-      description: '患者发来的检查报告截图、症状描述、复诊沟通——AI 自动归档识别，让每位患者的沟通历史完整清晰。',
+      subtitle: '回顾获准留存的沟通',
+      description: '在你选择的会话范围内查阅历史记录，核对已确认的沟通和后续安排。',
       benefits: [
-        '检验单 / 处方截图自动识别',
-        '患者沟通永久保存',
-        '关键症状和嘱咐自动提炼',
-        '快速调取任意患者历史'
+        '选择要留存的会话',
+        '定位原始消息',
+        '梳理沟通时间线',
+        '查看需跟进的安排'
       ]
     },
     {
       icon: 'finance',
       role: '金融顾问',
-      subtitle: '客户沟通责任边界清晰',
-      description: '每次投资建议、客户确认、风险提示都有记录才安心。AI 帮你把分散在微信里的沟通整理成可追溯的档案。',
+      subtitle: '核对客户问过什么',
+      description: '从已备份的会话找回客户提问、沟通结论与待回应的问题。',
       benefits: [
-        '投资沟通全程留档',
-        '客户确认内容清晰记录',
-        '截图识别还原客户意图',
-        '合规风险可追溯'
+        '复查客户的原始提问',
+        '找回沟通结论',
+        '整理待回复事项',
+        '按关键词找历史消息'
       ]
     }
   ]
 }
 
 const pricingData = {
-  title: '选择适合您的方案',
-  subtitle: '个人免费试用，专业用户按需付费',
+  title: '网页版价格',
+  subtitle: '以下套餐适用于现有的邮件转发、归档和 AI 分析服务。桌面备份和 Agent Skills 仍在内测，正式开放时间与价格待公布。',
   featuredLabel: '最受欢迎',
   plans: [
     {
@@ -240,7 +268,7 @@ const pricingData = {
         '非图片附件保存与下载',
         '中英西三语智能分析'
       ],
-      additionalInfo: '适合日常使用，高性价比，微信、邮件记录全面管理。'
+      additionalInfo: '适合个人日常转发、查找和整理聊天记录。'
     },
     {
       name: 'Standard',
@@ -327,7 +355,7 @@ const contactData = {
 
 const footerData = {
   companyName: 'AImyChats',
-  companyDescription: '微信聊天记录永不丢失，AI 智能整理，随时找得到。',
+  companyDescription: '通过邮件整理记录，按需备份聊天，让个人 Agent 用上你授权的上下文。',
   copyright: '',
   productTitle: '产品',
   resourceTitle: '资源',
@@ -341,38 +369,38 @@ const footerData = {
     { text: '价格方案', url: '/zh/#pricing' }
   ],
   resourceLinks: [
-    { text: '常见问题', url: '/zh/faq' },
-    { text: '微信备份指南', url: '/zh/guide/wechat-backup' }
+    { text: '常见问题', url: '/zh/faq.html' },
+    { text: '使用帮助', url: '/zh/guide/console.html' }
   ],
   companyLinks: [
     { text: '开源部署咨询', mailto: { user: 'opensource', domain: 'oneprocloud.com' } },
     { text: '技术支持', mailto: { user: 'support', domain: 'oneprocloud.com' } }
   ],
   aboutLinks: [
-    { text: '关于我们', url: '/zh/about' }
+    { text: '关于我们', url: '/zh/#about' }
   ],
   legalLinks: [
-    { text: '隐私政策', url: '/zh/privacy' },
-    { text: '服务条款', url: '/zh/terms' }
+    { text: '隐私政策', url: '/zh/privacy.html' },
+    { text: '服务条款', url: '/zh/terms.html' }
   ]
 }
 </script>
 
 <Hero v-bind="heroData" />
 <Features v-bind="featuresData" />
-<WeChatGuide />
-<HowItWorks v-bind="howItWorksData" />
+<HowItWorks id="email-forwarding" class="!bg-white" v-bind="emailForwardingData" />
+<HowItWorks id="desktop-beta" v-bind="howItWorksData" />
 <UseCases v-bind="useCasesData" />
 <Pricing v-bind="pricingData" />
 <OpenSourceBanner
+  id="about"
   github-url="https://github.com/cloud2ai/devify"
   badge-text="完全开源"
   heading-line1="AImyChats 背后的引擎"
   heading-line2="Devify 已在 GitHub 开源"
-  description="核心处理逻辑、AI 分析流程、邮件接收系统全部代码公开透明。你可以自己部署、审查代码，也可以为项目贡献改进。"
+  description="Devify 负责保存和分析你上传的聊天记录。你可以在 GitHub 查阅代码、自行部署或参与开发。"
   model-note="不受任何模型厂商锁定——从主流商业模型到 DeepSeek、通义千问等开源模型，均可自由选择、随时切换。"
-  code-comment1="AI 解析邮件内容"
-  code-comment2="调用 AI 分析"
+  example-prompt="用 AImyChats Skill 回顾这周的项目讨论，列出大家定了什么、我答应了什么，并附上相关原文。"
   view-repo-text="查看 GitHub 仓库"
   star-text="给项目 Star"
 />

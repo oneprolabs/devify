@@ -31,7 +31,7 @@
         <p v-if="heroSubtitle" class="hero-subtitle">{{ heroSubtitle }}</p>
 
         <!-- CTA Buttons -->
-        <div class="flex flex-col sm:flex-row gap-3 mb-10">
+        <div class="flex flex-col sm:flex-row gap-3 mb-3">
           <a :href="primaryButtonLink"
              class="cta-primary">
             {{ primaryButtonText }}
@@ -43,6 +43,32 @@
             {{ secondaryButtonText }}
           </a>
         </div>
+
+        <a :href="desktopBetaUrl" class="cta-download">
+          <svg
+            class="download-icon"
+            width="36"
+            height="36"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M18 9v12m-4.5-4.5L18 21l4.5-4.5M10 21v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+          </svg>
+          <span class="download-copy">
+            <span class="download-title">
+              {{ isChinese ? '下载桌面客户端' : 'Download desktop app' }}
+            </span>
+            <span class="download-platform">
+              macOS · {{ isChinese ? 'Apple 芯片' : 'Apple silicon' }} · v{{ desktopBetaVersion }}
+            </span>
+          </span>
+          <span class="download-beta">{{ isChinese ? '内测版' : 'Beta' }}</span>
+        </a>
 
         <!-- Carousel / Screenshot -->
         <div class="hero-visual w-full">
@@ -61,8 +87,15 @@
 </template>
 
 <script setup>
+import { useData } from 'vitepress'
 import { computed } from 'vue'
 import Carousel from './Carousel.vue'
+
+const { lang } = useData()
+const isChinese = computed(() => lang.value.startsWith('zh'))
+const desktopBetaVersion = '0.1.37'
+const releaseUrl = 'https://github.com/oneprolabs/devify-desktop-releases/releases/download'
+const desktopBetaUrl = `${releaseUrl}/v${desktopBetaVersion}/AIMyChats_${desktopBetaVersion}_aarch64.dmg`
 
 const props = defineProps({
   badge: { type: String, default: '' },
@@ -214,6 +247,10 @@ const heroSubtitle = computed(() => (props.subtitle || '').trim())
   margin: 0 0 2rem;
 }
 
+.hero-subtitle:lang(en) {
+  text-wrap: pretty;
+}
+
 /* ── CTAs ── */
 .cta-primary {
   display: inline-flex;
@@ -254,6 +291,60 @@ const heroSubtitle = computed(() => (props.subtitle || '').trim())
   color: #4f46e5;
 }
 
+.cta-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 100%;
+  margin-bottom: 2rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #c7d2fe;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #312e81;
+  text-align: left;
+  text-decoration: none;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+.cta-download:hover {
+  border-color: #a5b4fc;
+  background: #eef2ff;
+}
+.cta-download:focus-visible {
+  outline: 2px solid var(--vp-c-brand-darker);
+  outline-offset: 3px;
+}
+.download-icon {
+  flex: none;
+  border-radius: 0.5rem;
+  background: var(--vp-c-brand-dark);
+  color: #fff;
+}
+.download-copy {
+  display: grid;
+  gap: 0.125rem;
+}
+.download-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.download-platform {
+  color: #475569;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.download-beta {
+  flex: none;
+  padding: 0.2rem 0.45rem;
+  border-radius: 0.35rem;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
 /* ── Visual ── */
 .hero-visual {
   max-width: 1100px;
@@ -273,6 +364,7 @@ const heroSubtitle = computed(() => (props.subtitle || '').trim())
 @media (max-width: 640px) {
   .hero-wrapper { min-height: auto; }
   .hero-title { font-size: 2rem; line-height: 1.15; }
+  .hero-title:lang(en) { font-size: clamp(1.25rem, 6.6vw, 2rem); }
   .hero-subtitle { font-size: 0.95rem; }
   .cta-primary, .cta-secondary { width: 100%; }
   .hero-glow-1 { width: 300px; height: 300px; }

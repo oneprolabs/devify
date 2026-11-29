@@ -38,20 +38,9 @@
               <div class="code-dots">
                 <span></span><span></span><span></span>
               </div>
-              <span class="code-filename">devify / billing / webhook</span>
+              <span class="code-filename">AImyChats / Agent Skill</span>
             </div>
-            <pre class="code-body"><span class="c-purple">@webhook_handler</span>
-<span class="c-blue">def</span> <span class="c-green">process_email</span>(email):
-    <span class="c-gray"># {{ codeComment1 }}</span>
-    content = <span class="c-green">extract_content</span>(email)
-    images = <span class="c-green">parse_attachments</span>(email)
-
-    <span class="c-gray"># {{ codeComment2 }}</span>
-    result = <span class="c-green">ai_analyze</span>(
-        text=content,
-        images=images
-    )
-    <span class="c-blue">return</span> result.summary</pre>
+            <pre class="code-body">{{ examplePrompt }}</pre>
           </div>
         </div>
       </div>
@@ -79,19 +68,15 @@ defineProps({
   },
   description: {
     type: String,
-    default: 'The full processing pipeline — AI analysis, email ingestion, webhook handling — is open and auditable. Self-host it, inspect it, or contribute improvements.'
+    default: 'Devify handles storage and AI analysis for the chats you upload. Inspect the source, deploy it yourself, or contribute on GitHub.'
   },
   modelNote: {
     type: String,
     default: 'No vendor lock-in on the model layer — bring anything from mainstream commercial models to affordable open alternatives like DeepSeek or Qwen, and switch anytime.'
   },
-  codeComment1: {
+  examplePrompt: {
     type: String,
-    default: 'parse email content'
-  },
-  codeComment2: {
-    type: String,
-    default: 'run AI analysis'
+    default: 'Use the AImyChats Skill to review this week’s WhatsApp project discussion.\n\nList the decisions, what I agreed to do, and the source messages.'
   },
   viewRepoText: {
     type: String,
@@ -171,10 +156,7 @@ defineProps({
 }
 
 .oss-highlight {
-  background: linear-gradient(90deg, #818cf8, #c084fc);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  color: #a5b4fc;
 }
 
 .oss-desc {
@@ -296,11 +278,6 @@ defineProps({
   line-height: 1.8;
   color: #e6edf3;
   margin: 0;
-  white-space: pre;
+  white-space: pre-wrap;
 }
-
-.c-purple { color: #d2a8ff; }
-.c-blue   { color: #79c0ff; }
-.c-green  { color: #7ee787; }
-.c-gray   { color: #8b949e; }
 </style>

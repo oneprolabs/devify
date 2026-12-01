@@ -7,15 +7,14 @@ from django.db import close_old_connections
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agent_access.models import McpConnectionCode, McpToken
+from agent_access.tests.test_cloud_access import access  # noqa: F401
 from agent_access.tests.test_cloud_access import (
     API,
     authorize,
     call,
     rpc,
 )
-
-from agent_access.models import McpConnectionCode, McpToken
-from agent_access.tests.test_cloud_access import access  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

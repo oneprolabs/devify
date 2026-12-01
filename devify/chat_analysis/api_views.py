@@ -361,7 +361,9 @@ class SpaceEventListCreateAPIView(APIView):
             .prefetch_related("tag_assignments__tag")
             .order_by("-last_activity_at", "-id")
         )
-        events = filter_event_status(events, request.query_params.get("status"))
+        events = filter_event_status(
+            events, request.query_params.get("status")
+        )
         tag_key = request.query_params.get("tag_key", "").strip()
         if tag_key:
             events = events.filter(

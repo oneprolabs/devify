@@ -54,29 +54,39 @@ SKILL_FILE = (
 
 
 def public_origin(request):
+    """Return the public origin, recovering HTTPS from a same-host proxy."""
     origin = settings.DEVIFY_MCP_ORIGIN
     if origin is None:
         origin = settings.FRONTEND_URL
     origin = origin.strip().rstrip("/")
     try:
         parsed = urlsplit(origin)
+        seen = _request_origin(request, parsed)
         loopback = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+        https = parsed.scheme == "https" or (
+            parsed.scheme == "http" and loopback
+        )
         if (
             not parsed.hostname
             or parsed.username is not None
             or parsed.path
             or parsed.query
             or parsed.fragment
-            or not (
-                parsed.scheme == "https"
-                or (parsed.scheme == "http" and loopback)
-            )
-            or request.build_absolute_uri("/").rstrip("/") != origin
+            or not https
+            or seen != origin
         ):
             raise Http404
     except ValueError as exc:
         raise Http404 from exc
     return origin
+
+
+def _request_origin(request, parsed):
+    seen = request.build_absolute_uri("/").rstrip("/")
+    same_host = parsed.netloc.lower() == request.get_host().lower()
+    if not request.is_secure() and parsed.scheme == "https" and same_host:
+        return f"https://{parsed.netloc}"
+    return seen
 
 
 def url(origin, name):

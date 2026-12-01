@@ -23,6 +23,23 @@ def test_discovery_origin(settings, override, host, status):
         assert response.json()["resource"] == f"https://{host}/api/mcp"
 
 
+def test_same_host_http_proxy_uses_https_frontend(settings):
+    settings.FRONTEND_URL = "https://app.aimychats.com"
+    settings.DEVIFY_MCP_ORIGIN = None
+    client = APIClient(HTTP_HOST="app.aimychats.com")
+    response = client.get("/.well-known/oauth-protected-resource/api/mcp")
+    assert response.status_code == 200
+    assert response.json()["resource"] == "https://app.aimychats.com/api/mcp"
+
+
+def test_other_host_http_proxy_stays_unavailable(settings):
+    settings.FRONTEND_URL = "https://app.aimychats.com"
+    settings.DEVIFY_MCP_ORIGIN = None
+    client = APIClient(HTTP_HOST="unconfigured.example")
+    response = client.get("/.well-known/oauth-protected-resource/api/mcp")
+    assert response.status_code == 404
+
+
 def test_workbuddy_package_uses_served_origin_and_secret_placeholder(settings):
     import json
     from io import BytesIO

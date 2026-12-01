@@ -57,6 +57,9 @@ SECRET_KEY = os.getenv(
     "django-insecure-$k0f0!qp@0k%1xa_)zy!+xvwpv)+&$q&!d69ma@l615bdc2ytd",
 )
 
+DEVIFY_MCP_ORIGIN = os.getenv("DEVIFY_MCP_ORIGIN")
+DEVIFY_RELEASE_SHA = os.getenv("DEVIFY_RELEASE_SHA", "")
+
 CHAT_ANALYSIS_MODEL_INPUT_TOKENS = int(
     os.getenv("CHAT_ANALYSIS_MODEL_INPUT_TOKENS", "12000")
 )
@@ -172,6 +175,7 @@ INSTALLED_APPS += [
     "core",
     "billing",
     "accounts",
+    "agent_access",
     "spaces.apps.SpacesConfig",
     "chat_sources.apps.ChatSourcesConfig",
     "chat_ingestion.apps.ChatIngestionConfig",

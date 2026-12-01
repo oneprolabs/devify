@@ -7,6 +7,7 @@ monitoring without any code changes.
 """
 
 import os
+from urllib.parse import urlsplit
 
 _DSN = os.getenv("SENTRY_DSN", "").strip()
 
@@ -37,6 +38,11 @@ if _DSN:
         Drop transient infrastructure-connectivity errors that are expected
         during container restarts and are already handled in application code.
         """
+        path = urlsplit(event.get("request", {}).get("url") or "").path
+        if path.startswith(
+            "/api/v1/agent-access/connections"
+        ):
+            return None
         # Drop Celery consumer broker-unreachable log messages. These are
         # emitted by Celery itself (not our code) when the broker is briefly
         # unavailable on startup; Celery reconnects automatically.

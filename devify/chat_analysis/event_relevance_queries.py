@@ -6,6 +6,7 @@ from django.db.models.lookups import Exact
 
 from chat_analysis.event_relevance import legacy_identity_origins
 from chat_analysis.models import (
+    Event,
     EventEvidence,
     EventParticipantEvidence,
     EventSuggestion,
@@ -78,3 +79,11 @@ def relevance_counts(events):
         .values_list("viewer_relevance", "total")
     )
     return counts
+
+
+def filter_event_status(events, status):
+    if status == "unfinished":
+        return events.filter(
+            status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS)
+        )
+    return events.filter(status=status) if status else events

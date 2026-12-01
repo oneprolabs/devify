@@ -2,7 +2,6 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.pagination import PageNumberPagination
@@ -17,6 +16,7 @@ from threadline.serializers.space_email import (
     SpaceEmailDetailSerializer,
     SpaceEmailSerializer,
 )
+from threadline.services.space_email import space_email_q
 
 
 def authorized_space(user, space_id):
@@ -40,13 +40,6 @@ def authorized_space(user, space_id):
     if not is_member and not takeover:
         return None, None
     return space, takeover
-
-
-def space_email_q(space):
-    """Messages visible through a shared mailbox or a legacy space row."""
-    return Q(mailbox__shares__space=space) | Q(
-        mailbox__isnull=True, space=space
-    )
 
 
 class SpaceEmailPagination(PageNumberPagination):

@@ -74,6 +74,7 @@ jobs:
           labels: ${{ steps.backend-meta.outputs.labels }}
           build-args: |
             USE_MIRROR=false
+            DEVIFY_RELEASE_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           # arm64 is off for now: it is built under QEMU on an x86

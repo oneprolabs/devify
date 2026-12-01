@@ -632,7 +632,7 @@ watch(activeTab, (newTab) => {
   errors.password = ''
   errors.email = ''
 
-  router.replace({ query: { tab: newTab } })
+  router.replace({ query: { ...route.query, tab: newTab } })
 })
 
 const validateLogin = () => {

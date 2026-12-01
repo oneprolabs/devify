@@ -1,7 +1,7 @@
 import uuid
 
 from django.db import IntegrityError, transaction
-from django.db.models import Case, Q, When
+from django.db.models import Case, When
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.pagination import PageNumberPagination
@@ -33,9 +33,11 @@ from chat_analysis.api_serializers import (
     TopicSubscriptionCreateSerializer,
     TopicSubscriptionSerializer,
 )
+from chat_analysis.event_filters import filter_event_text
 from chat_analysis.event_relevance import event_relevance
 from chat_analysis.event_relevance_queries import (
     RELEVANCE_LABELS,
+    filter_event_status,
     relevance_counts,
     with_viewer_relevance,
 )
@@ -359,13 +361,9 @@ class SpaceEventListCreateAPIView(APIView):
             .prefetch_related("tag_assignments__tag")
             .order_by("-last_activity_at", "-id")
         )
-        state = request.query_params.get("status")
-        if state == "unfinished":
-            events = events.filter(
-                status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS)
-            )
-        elif state:
-            events = events.filter(status=state)
+        events = filter_event_status(
+            events, request.query_params.get("status")
+        )
         tag_key = request.query_params.get("tag_key", "").strip()
         if tag_key:
             events = events.filter(
@@ -400,10 +398,7 @@ class SpaceEventListCreateAPIView(APIView):
         ) == "true":
             events = with_viewer_relevance(events, request.user.pk)
             counts = relevance_counts(events)
-        if query:
-            events = events.filter(
-                Q(title__icontains=query) | Q(content__icontains=query)
-            )
+        events = filter_event_text(events, query)
         if relevance:
             events = events.filter(viewer_relevance=relevance)
         paginator = AnalysisPagination()

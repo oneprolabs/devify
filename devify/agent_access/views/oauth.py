@@ -1,5 +1,6 @@
 """Public OAuth discovery and the existing Devify web login/consent bridge."""
 
+import re
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -25,6 +26,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from agent_access.models import McpGrant
+from agent_access.services.connections import DIRECT_KINDS
 from agent_access.services.oauth import (
     CLIENT_ID,
     SCOPES,
@@ -83,6 +85,16 @@ def url(origin, name):
 
 def resource_url(origin):
     return url(origin, "agent-mcp")
+
+
+def distribution_url(origin, route, filename):
+    revision = settings.DEVIFY_RELEASE_SHA
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        return url(origin, route)
+    return (
+        f"https://raw.githubusercontent.com/oneprolabs/devify/{revision}/"
+        f"devify/agent_access/skills/aimychats-cloud/{filename}"
+    )
 
 
 @require_GET
@@ -304,36 +316,30 @@ class IntegrationView(APIView):
         resource = resource_url(origin)
         grant = current_grant(request.user, resource)
         now = timezone.now()
-        paired = (
-            McpGrant.objects.filter(
-                resource=resource,
-                user=request.user,
-                kind=McpGrant.Kind.PAIRED,
-                revoked_at__isnull=True,
-                expires_at__gt=now,
-            )
-            .select_related("mcpconnectioncode")
-            .order_by("-id")
-        )
+        active_connections = McpGrant.objects.filter(
+            resource=resource,
+            user=request.user,
+            kind__in=DIRECT_KINDS,
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+        ).select_related("mcpconnectioncode").order_by("-id")
         connections = []
-        for item in paired:
-            record = item.mcpconnectioncode
-            if record.used_at is None and record.expires_at <= now:
+        for item in active_connections:
+            code = getattr(item, "mcpconnectioncode", None)
+            pending = code is not None and code.used_at is None
+            if pending and code.expires_at <= now:
                 continue
             connections.append(
                 {
                     "id": item.pk,
-                    "client_name": "Codex",
+                    "client_name": item.get_kind_display(),
                     "expires_at": item.expires_at,
-                    "code_expires_at": (
-                        record.expires_at if record.used_at is None else None
-                    ),
                     "spaces": spaces_data(granted_spaces(item)),
                     "scopes": item.scopes,
                     "state": (
                         "connected"
                         if item.verified_at
-                        else ("unverified" if record.used_at else "pending")
+                        else ("pending" if pending else "unverified")
                     ),
                 }
             )
@@ -342,8 +348,19 @@ class IntegrationView(APIView):
                 "data": {
                     "enabled": True,
                     "skill_url": url(origin, "agent-skill"),
-                    "installer_url": url(origin, "agent-installer"),
+                    "setup_url": distribution_url(
+                        origin, "agent-setup", "SETUP.md"
+                    ),
+                    "setup_skill_url": distribution_url(
+                        origin, "agent-skill", "SKILL.md"
+                    ),
                     "mcp_url": resource,
+                    "exchange_url": url(origin, "agent-connection-exchange"),
+                    "workbuddy_url": (
+                        url(origin, "agent-workbuddy")
+                        if origin.startswith("https://")
+                        else None
+                    ),
                     "client_id": CLIENT_ID,
                     "personal_space": next(
                         iter(spaces_data(personal_spaces(request.user.pk))),

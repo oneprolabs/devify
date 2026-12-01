@@ -17,7 +17,7 @@
       <form
         v-if="details.personal_space"
         class="space-y-4"
-        @submit.prevent="generate"
+        @submit.prevent="generate()"
       >
         <p class="text-sm">
           <span class="font-medium text-ink"
@@ -56,12 +56,22 @@
             </select>
           </label>
         </fieldset>
-        <BaseButton
-          type="submit"
-          :loading="generating"
-          :disabled="!scopes.length"
-          >{{ t('agentAccess.generate') }}</BaseButton
-        >
+        <div class="flex flex-wrap items-center gap-3">
+          <BaseButton
+            type="submit"
+            :loading="generating"
+            :disabled="!scopes.length"
+            >{{ t('agentAccess.generate') }}</BaseButton
+          >
+          <BaseButton
+            v-if="details.workbuddy_url"
+            type="button"
+            variant="secondary"
+            :disabled="generating || !scopes.length"
+            @click="generate('workbuddy')"
+            >{{ t('agentAccess.workbuddyGenerate') }}</BaseButton
+          >
+        </div>
       </form>
       <p v-else class="text-xs text-ink-3">
         {{ t('agentAccess.noPersonalSpace') }}
@@ -72,10 +82,9 @@
       >
         <p class="leading-relaxed">{{ t('agentAccess.installHelp') }}</p>
         <p>
-          {{ t('agentAccess.codeExpiry') }}: {{ date(issued.code_expires_at) }}
-        </p>
-        <p>
-          {{ t('agentAccess.credentialExpiry') }}: {{ date(issued.expires_at) }}
+          {{
+            t('agentAccess.codeExpiry', { date: date(issued.code_expires_at) })
+          }}
         </p>
         <textarea
           readonly
@@ -84,12 +93,39 @@
           rows="6"
           class="w-full rounded-lg border border-line bg-panel p-3 text-sm"
         />
-        <BaseButton variant="secondary" size="sm" @click="copy">{{
-          t('agentAccess.copy')
-        }}</BaseButton>
-        <span v-if="copied" role="status" class="ml-2 text-xs">{{
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          @click="copy(prompt, 'prompt')"
+          >{{ t('agentAccess.copy') }}</BaseButton
+        >
+        <span v-if="copied === 'prompt'" role="status" class="ml-2 text-xs">{{
           t('agentAccess.copied')
         }}</span>
+      </div>
+      <div
+        v-if="issued?.client === 'workbuddy' && issued.access_token"
+        class="space-y-2 rounded-lg border border-line p-3 text-xs text-ink-2"
+      >
+        <p>{{ t('agentAccess.workbuddyHelp') }}</p>
+        <p>
+          {{ t('agentAccess.credentialExpiry') }}: {{ date(issued.expires_at) }}
+        </p>
+        <div class="flex flex-wrap items-center gap-3">
+          <a :href="details.workbuddy_url" class="text-accent underline">
+            {{ t('agentAccess.workbuddyDownload') }}
+          </a>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            @click="copy(issued.access_token, 'credential')"
+          >
+            {{ t('agentAccess.copyCredential') }}
+          </BaseButton>
+          <span v-if="copied === 'credential'" role="status">{{
+            t('agentAccess.copied')
+          }}</span>
+        </div>
       </div>
       <section class="space-y-3 border-t border-line pt-5">
         <div class="flex items-center justify-between gap-2">
@@ -128,10 +164,6 @@
             {{ t('agentAccess.credentialExpiry') }}:
             {{ date(connection.expires_at) }}
           </p>
-          <p v-if="connection.code_expires_at">
-            {{ t('agentAccess.codeExpiry') }}:
-            {{ date(connection.code_expires_at) }}
-          </p>
           <BaseButton
             variant="secondary"
             size="sm"
@@ -160,19 +192,19 @@ const issued = ref(null)
 const loading = ref(true)
 const generating = ref(false)
 const revoking = ref(null)
-const copied = ref(false)
+const copied = ref(null)
 const error = ref('')
-let poll
 const connections = computed(() => [
   ...(details.value?.connections ?? []),
   ...(details.value?.grant ? [{ ...details.value.grant, state: 'oauth' }] : [])
 ])
 const prompt = computed(() =>
-  issued.value
+  issued.value?.code
     ? t('agentAccess.installPrompt', {
-        skillUrl: details.value.skill_url,
-        installerUrl: details.value.installer_url,
+        skillUrl: details.value.setup_skill_url,
+        setupUrl: details.value.setup_url,
         mcpUrl: details.value.mcp_url,
+        exchangeUrl: details.value.exchange_url,
         code: issued.value.code
       })
     : ''
@@ -181,11 +213,36 @@ const date = (value) => new Date(value).toLocaleString(locale.value)
 
 function clearPrompt() {
   issued.value = null
-  copied.value = false
-  clearInterval(poll)
+  copied.value = null
 }
 watch([scopes, days], clearPrompt)
 onUnmounted(clearPrompt)
+
+watch(issued, (connection, _, onCleanup) => {
+  if (!connection) return
+  const expiresAt = Date.parse(
+    connection.code_expires_at || connection.expires_at
+  )
+  let timer
+  async function refresh() {
+    await load()
+    if (issued.value !== connection) return
+    const state = connections.value.find(
+      (row) => row.id === connection.id
+    )?.state
+    if (
+      state === 'connected' ||
+      (connection.code && state === 'unverified') ||
+      Date.now() >= expiresAt
+    ) {
+      clearPrompt()
+      return
+    }
+    timer = setTimeout(refresh, 4000)
+  }
+  timer = setTimeout(refresh, 4000)
+  onCleanup(() => clearTimeout(timer))
+})
 
 async function load() {
   error.value = ''
@@ -198,32 +255,20 @@ async function load() {
   }
 }
 
-async function generate() {
+async function generate(client = 'native') {
   if (!scopes.value.length || generating.value) return
   clearPrompt()
   generating.value = true
   error.value = ''
   try {
-    issued.value = await agentAccess.issue({
+    const connection = await agentAccess.issue({
       space_id: details.value.personal_space.id,
       scopes: scopes.value,
-      days: days.value
+      days: days.value,
+      client
     })
-    const { id, code_expires_at } = issued.value
-    poll = setInterval(async () => {
-      await load()
-      const state = connections.value.find((row) => row.id === id)?.state
-      if (state !== 'pending') {
-        issued.value = null
-        copied.value = false
-      }
-      if (
-        !state ||
-        state === 'connected' ||
-        Date.now() >= Date.parse(code_expires_at)
-      )
-        clearPrompt()
-    }, 4000)
+    issued.value = { ...connection, client }
+    await load()
   } catch {
     error.value = t('agentAccess.generateError')
   } finally {
@@ -231,10 +276,10 @@ async function generate() {
   }
 }
 
-async function copy() {
+async function copy(value, kind) {
   try {
-    await navigator.clipboard.writeText(prompt.value)
-    copied.value = true
+    await navigator.clipboard.writeText(value)
+    copied.value = kind
   } catch {
     error.value = t('agentAccess.copyError')
   }

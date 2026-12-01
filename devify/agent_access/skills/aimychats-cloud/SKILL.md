@@ -3,7 +3,14 @@ name: aimychats-cloud
 description: Read my to-dos, generated reports, email conversations, and explicitly authorized events in an authorized Devify cloud space via the Devify cloud MCP. Use for cloud lookups, summaries, timelines, and action items; not for local WeChat or WhatsApp messages.
 ---
 
-Use `aimychats-cloud-pair` for connection-code installs or `aimychats-cloud` for legacy OAuth. If both expose the target Devify server, prefer `aimychats-cloud-pair`. Never query across servers or fall back to OAuth automatically. Do not use local AIMyChats data as a fallback. If both Skills are installed and the requested source would change the result, ask which source to use. If the MCP is unavailable or the session is unauthorized, ask the user to open Devify → Settings → Agent integrations and generate a fresh connection prompt. Do not start an OAuth browser during code installation. Do not ask for credentials or tokens.
+Use the authorized Devify cloud MCP connection selected by the user.
+Prompt-based installs use `aimychats-cloud-direct`. WorkBuddy and the
+existing OAuth integration use `aimychats-cloud` in their configuration.
+Stay on the selected connection. If it is missing or unauthorized,
+ask the user to reconnect in Devify → Settings → Agent integrations. Never
+request the credential in chat or switch to another cloud or local connection
+automatically. If multiple eligible connections would give different results,
+ask which one to use.
 
 ## Query only what the answer needs
 

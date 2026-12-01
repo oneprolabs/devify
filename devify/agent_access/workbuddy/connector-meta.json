@@ -1,0 +1,14 @@
+{
+  "name": "AIMyChats 云端",
+  "name_en": "AIMyChats Cloud",
+  "description": "只读查询 Devify 空间中已授权的待办、报告、邮件和事件。",
+  "description_zh": "只读查询 Devify 空间中已授权的待办、报告、邮件和事件。",
+  "description_en": "Read authorized tasks, reports, email and events from a Devify space.",
+  "source": "aimychats-cloud",
+  "type": "mcp",
+  "auth_mode": "token",
+  "version": "1.0.0",
+  "minWorkbuddyVersion": "4.23.0",
+  "examples_zh": ["列出我的未完成待办", "查找本周可用的报告"],
+  "examples_en": ["List my unfinished to-dos", "Find reports from this week"]
+}

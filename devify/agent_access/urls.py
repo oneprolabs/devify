@@ -1,6 +1,6 @@
 from django.urls import path
 
-from agent_access.views import mcp, oauth, pairing
+from agent_access.views import connections, mcp, oauth, workbuddy
 
 urlpatterns = [
     path("api/mcp", mcp.mcp, name="agent-mcp"),
@@ -25,15 +25,24 @@ urlpatterns = [
         "api/v1/agent-access/token", oauth.exchange_token, name="agent-token"
     ),
     path("api/v1/agent-access/consent", oauth.ConsentView.as_view()),
-    path("api/v1/agent-access/connections", pairing.ConnectionsView.as_view()),
     path(
-        "api/v1/agent-access/connections/exchange", pairing.exchange_connection
+        "api/v1/agent-access/connections",
+        connections.ConnectionsView.as_view(),
     ),
-    path("api/v1/agent-access/connections/verify", pairing.verify_connection),
     path(
-        "api/v1/agent-access/skills/aimychats-cloud/install.py",
-        pairing.installer,
-        name="agent-installer",
+        "api/v1/agent-access/connections/exchange",
+        connections.exchange,
+        name="agent-connection-exchange",
+    ),
+    path(
+        "api/v1/agent-access/workbuddy/connector.zip",
+        workbuddy.download,
+        name="agent-workbuddy",
+    ),
+    path(
+        "api/v1/agent-access/skills/aimychats-cloud/SETUP.md",
+        connections.setup,
+        name="agent-setup",
     ),
     path("api/v1/agent-access", oauth.IntegrationView.as_view()),
     path(

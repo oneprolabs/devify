@@ -187,7 +187,7 @@ def test_install_oauth_query_and_revoke(access):
     assert callback(decision(client, request, allow=False))["error"] == [
         "access_denied"
     ]
-    assert not McpGrant.objects.exists()
+    assert not McpGrant.objects.filter(user=user).exists()
     code = callback(decision(client, request, allow=True, space_id=space.pk))[
         "code"
     ][0]
@@ -323,7 +323,7 @@ def test_scope_reuse_expansion_and_current_membership(access):
         "reuse"
     ]
     assert "code" in callback(decision(client, request, allow=True))
-    assert McpGrant.objects.count() == 1
+    assert McpGrant.objects.filter(user=user).count() == 1
 
     expanded = pending(begin(client, ["todos:read", "reports:read"]))
     assert not client.get(f"{API}/consent", {"request": expanded}).json()[

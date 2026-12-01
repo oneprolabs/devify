@@ -32,86 +32,44 @@ def issue(client, user, space, scopes=None):
     )
 
 
-def redeem(client, code):
-    return client.post(
+def exchange(code):
+    return APIClient(HTTP_HOST="localhost:18080").post(
         f"{API}/connections/exchange", {"code": code}, format="json"
     )
 
 
-def test_pairing_keeps_oauth_and_revokes_one_connection(access):  # noqa: F811
-    client, user, space, hidden = access
-    legacy = authorize(client, user, space)["access_token"]
-    assert issue(client, user, hidden).status_code == 400
-    response = issue(client, user, space)
-    assert response.status_code == 201
-    issued = response.json()["data"]
-    code = issued["code"]
-    exchange = redeem(client, code)
-    assert exchange.status_code == 200
-    token = exchange.json()["data"]["access_token"]
-    assert redeem(client, code).status_code == 400
-    assert call(client, token, "list_spaces")["structuredContent"][
-        "scopes"
-    ] == ["todos:read"]
-    assert call(client, token, "list_events", space_id=str(space.pk))[
-        "isError"
-    ]
-    assert call(client, legacy, "list_events", space_id=str(space.pk))[
-        "isError"
-    ]
-    assert (
-        client.get(API).json()["data"]["connections"][0]["state"]
-        == "unverified"
-    )
-    assert (
-        client.post(
-            f"{API}/connections/verify", HTTP_AUTHORIZATION=f"Bearer {token}"
-        ).status_code
-        == 204
-    )
-    assert (
-        client.get(API).json()["data"]["connections"][0]["state"]
-        == "connected"
-    )
-    assert client.delete(f"{API}/grants/{issued['id']}").status_code == 204
-    assert rpc(client, token).status_code == 401
-    assert rpc(client, legacy).status_code == 200
-
-
-def test_pairing_expiry_and_pending_revocation(access):  # noqa: F811
+def test_native_code_expiration_and_revocation(access):  # noqa: F811
     client, user, space, _ = access
-    first = issue(client, user, space).json()["data"]
-    McpConnectionCode.objects.filter(grant_id=first["id"]).update(
+    expired = issue(client, user, space).json()["data"]
+    McpConnectionCode.objects.filter(grant_id=expired["id"]).update(
         expires_at=timezone.now() - timedelta(seconds=1)
     )
-    expired = redeem(client, first["code"])
-    assert expired.status_code == 400
-    assert first["code"].encode() not in expired.content
-    second = issue(client, user, space).json()["data"]
-    client.delete(f"{API}/grants/{second['id']}")
-    assert redeem(client, second["code"]).status_code == 400
+    assert exchange(expired["code"]).status_code == 400
+    revoked = issue(client, user, space).json()["data"]
+    assert client.delete(f"{API}/grants/{revoked['id']}").status_code == 204
+    assert exchange(revoked["code"]).status_code == 400
+    assert not McpToken.objects.filter(
+        grant_id__in=(expired["id"], revoked["id"])
+    ).exists()
 
 
-def test_pairing_code_can_be_redeemed_once_concurrently(access):  # noqa: F811
+def test_native_code_can_be_exchanged_once_concurrently(access):  # noqa: F811
     client, user, space, _ = access
     issued = issue(client, user, space).json()["data"]
     ready = Barrier(2)
 
-    def exchange():
+    def redeem():
         try:
             ready.wait(timeout=5)
-            return redeem(
-                APIClient(HTTP_HOST="localhost:18080"), issued["code"]
-            ).status_code
+            return exchange(issued["code"])
         finally:
             close_old_connections()
 
     with ThreadPoolExecutor(max_workers=2) as workers:
-        futures = [workers.submit(exchange) for _ in range(2)]
-        assert sorted(future.result(timeout=15) for future in futures) == [
-            200,
-            400,
-        ]
+        attempts = [workers.submit(redeem) for _ in range(2)]
+        responses = [attempt.result(timeout=15) for attempt in attempts]
+    assert sorted(response.status_code for response in responses) == [200, 400]
+    assert McpToken.objects.filter(grant_id=issued["id"]).count() == 1
 
 
 def test_project_events_filters_and_visible_evidence(access):  # noqa: F811
@@ -128,7 +86,7 @@ def test_project_events_filters_and_visible_evidence(access):  # noqa: F811
 
     client, user, space, hidden = access
     issued = issue(client, user, space, ["events:read"]).json()["data"]
-    token = redeem(client, issued["code"]).json()["data"]["access_token"]
+    token = exchange(issued["code"]).json()["data"]["access_token"]
     conversation = make_conversation(space, "work", "Project chat")
     other = make_conversation(hidden, "private", "Private chat")
     now = timezone.now()
@@ -234,11 +192,93 @@ def test_project_events_filters_and_visible_evidence(access):  # noqa: F811
     )["isError"]
 
 
-def test_paired_access_credential_expiration_is_enforced(access):  # noqa: F811
+def test_direct_credential_expiration_is_enforced(access):  # noqa: F811
     client, user, space, _ = access
     issued = issue(client, user, space).json()["data"]
-    token = redeem(client, issued["code"]).json()["data"]["access_token"]
+    token = exchange(issued["code"]).json()["data"]["access_token"]
     McpToken.objects.filter(grant_id=issued["id"]).update(
         access_expires_at=timezone.now() - timedelta(seconds=1)
     )
     assert rpc(client, token).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("client_kind", "name"),
+    [("workbuddy", "WorkBuddy"), ("native", "Remote MCP")],
+)
+def test_direct_credential_lifecycle(access, client_kind, name):  # noqa: F811
+    client, user, space, hidden = access
+    legacy = authorize(client, user, space)["access_token"]
+    choices = {"client": client_kind, "days": 7, "scopes": ["todos:read"]}
+    endpoint = f"{API}/connections"
+    assert client.post(
+        endpoint, {**choices, "space_id": str(hidden.pk)}, format="json"
+    ).status_code == 400
+    issued = client.post(
+        endpoint, {**choices, "space_id": str(space.pk)}, format="json"
+    )
+    assert issued.status_code == 201
+    data = issued.json()["data"]
+    details = client.get(API).json()["data"]
+    assert details["exchange_url"].endswith("/connections/exchange")
+    row = details["connections"][0]
+    assert row["client_name"] == name
+    assert "access_token" not in row
+    if client_kind == "native":
+        assert row["state"] == "pending"
+        assert "access_token" not in data
+        assert not McpToken.objects.filter(grant_id=data["id"]).exists()
+        code = data["code"]
+        assert rpc(client, code).status_code == 401
+        assert code.encode() not in client.get(API).content
+        response = exchange(code)
+        assert response.status_code == 200
+        assert "no-store" in response["Cache-Control"]
+        token = response.json()["data"]["access_token"]
+        assert token != code
+        assert exchange(code).status_code == 400
+    else:
+        assert row["state"] == "unverified"
+        assert "code" not in data
+        token = data["access_token"]
+    connection = rpc(
+        client,
+        token,
+        "initialize",
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "connector-test", "version": "1"},
+        },
+    )
+    assert connection.status_code == 200
+    server_info = connection.json()["result"]["serverInfo"]
+    assert server_info["name"] == "aimychats-cloud"
+    names = {
+        tool["name"] for tool in rpc(client, token).json()["result"]["tools"]
+    }
+    assert "list_todos" in names
+    assert "list_events" not in names
+    assert call(client, token, "list_events", space_id=str(space.pk))[
+        "isError"
+    ]
+    assert call(client, token, "list_todos", space_id=str(hidden.pk))[
+        "isError"
+    ]
+    assert call(client, token, "list_spaces")["structuredContent"][
+        "scopes"
+    ] == ["todos:read"]
+    assert (
+        client.get(API).json()["data"]["connections"][0]["state"]
+        == "unverified"
+    )
+    assert not call(
+        client, token, "list_todos", space_id=str(space.pk)
+    ).get("isError")
+    assert (
+        client.get(API).json()["data"]["connections"][0]["state"]
+        == "connected"
+    )
+    assert client.delete(f"{API}/grants/{data['id']}").status_code == 204
+    assert rpc(client, token).status_code == 401
+    assert rpc(client, legacy).status_code == 200

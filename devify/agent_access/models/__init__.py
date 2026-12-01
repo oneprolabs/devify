@@ -5,14 +5,15 @@ from django.db import models
 
 
 class McpGrant(models.Model):
-    """A single OAuth or locally paired connection."""
+    """A single OAuth or direct MCP connection."""
 
     class Kind(models.TextChoices):
         OAUTH = "oauth", "OAuth"
-        PAIRED = "paired", "Paired"
+        WORKBUDDY = "workbuddy", "WorkBuddy"
+        NATIVE = "native", "Remote MCP"
 
     kind = models.CharField(
-        max_length=8, choices=Kind.choices, default=Kind.OAUTH
+        max_length=9, choices=Kind.choices, default=Kind.OAUTH
     )
     expires_at = models.DateTimeField(null=True, blank=True)
     verified_at = models.DateTimeField(null=True, blank=True)

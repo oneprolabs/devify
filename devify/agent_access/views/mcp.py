@@ -12,7 +12,7 @@ from mcp.server.fastmcp.tools import Tool
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-from agent_access.services import events, tools
+from agent_access.services import connections, events, tools
 from agent_access.services.oauth import SCOPES, authenticate_access
 from agent_access.views.oauth import public_origin, resource_url, url
 
@@ -86,12 +86,16 @@ async def call_tool(name, arguments):
     ):
         raise ValueError("This data type has not been authorized.")
     try:
-        return await tool.run(arguments)
+        result = await tool.run(arguments)
     except Exception as exc:
         if isinstance(exc.__cause__, tools.ReadError):
             raise ValueError(str(exc.__cause__)) from None
         logger.warning("Devify MCP tool failed: %s", name)
         raise ValueError("Could not complete the Devify query.") from None
+    if name != "list_spaces":
+        grant = tools.authorized_token.get().grant
+        await connections.record_direct_read(grant)
+    return result
 
 
 async def transport(request, body):

@@ -1,4 +1,4 @@
-"""Only fixed, space-scoped queries may surface data to Codex."""
+"""Only fixed, space-scoped queries may surface data to external agents."""
 
 from contextvars import ContextVar
 from datetime import datetime
@@ -92,7 +92,7 @@ def bounded_text(value, limit):
 
 
 def list_spaces() -> dict:
-    """List Devify spaces this Codex authorization currently lets you read."""
+    """List Devify spaces this connection currently lets you read."""
     token = authorized_token.get()
     items = [
         {"space_id": str(row.pk), "name": row.name}

@@ -99,6 +99,7 @@ def authenticate_access(value, resource):
             rotated_at__isnull=True,
             grant__revoked_at__isnull=True,
             grant__resource=resource,
+            grant__kind__in=McpGrant.Kind.values,
             grant__user__is_active=True,
         )
         .first()

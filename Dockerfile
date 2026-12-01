@@ -147,4 +147,7 @@ RUN mkdir -p \
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+ARG DEVIFY_RELEASE_SHA
+ENV DEVIFY_RELEASE_SHA=${DEVIFY_RELEASE_SHA}
+
 ENTRYPOINT ["/entrypoint.sh"]

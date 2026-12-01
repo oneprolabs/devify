@@ -77,6 +77,7 @@ jobs:
         run: |
           python -m pytest -q -p no:sugar \
             accounts/tests \
+            agent_access/tests \
             spaces/tests \
             chat_analysis/tests \
             chat_domain/tests \

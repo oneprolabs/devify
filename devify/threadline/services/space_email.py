@@ -1,6 +1,7 @@
 """Space-aware policy helpers for the email pipeline."""
 
 from django.conf import settings
+from django.db.models import Q
 
 from spaces.models import Space
 
@@ -19,3 +20,10 @@ def email_ai_allowed(email) -> bool:
         return True
     space = email.space
     return not (space and space.kind == Space.Kind.TEAM)
+
+
+def space_email_q(space):
+    """Messages visible through a shared mailbox or a legacy space row."""
+    return Q(mailbox__shares__space=space) | Q(
+        mailbox__isnull=True, space=space
+    )

@@ -59,6 +59,8 @@ dependencies = [
     "agentcore-metering>=0.2.0",
     "agentcore-task>=0.1.0",
     "agentcore-notifier>=0.1.0",
+    "mcp>=1.30,<2",
+    "oauthlib>=3.3.1,<4",
 ]
 
 [project.optional-dependencies]
@@ -96,6 +98,7 @@ test = [
 DJANGO_SETTINGS_MODULE = "core.settings"
 testpaths = [
     "devify/accounts/tests",
+    "devify/agent_access/tests",
     "devify/spaces/tests",
     "devify/chat_analysis/tests",
     "devify/chat_domain/tests",
@@ -171,7 +174,8 @@ directory = "htmlcov"
 profile = "black"
 line_length = 79
 known_first_party = [
-    "accounts", "billing", "chat_analysis", "chat_domain", "chat_ingestion",
+    "accounts", "agent_access", "billing", "chat_analysis", "chat_domain",
+    "chat_ingestion",
     "core", "expense", "feedback", "relay", "spaces", "threadline",
 ]
 

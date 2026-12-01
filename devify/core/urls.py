@@ -30,6 +30,7 @@ urlpatterns = [
     # Includes authentication endpoints provided by custom
     # auth.urls (no trailing slash)
     path("", include("auth.urls")),
+    path("", include("agent_access.urls")),
     # Custom OAuth callback redirect with JWT tokens
     # This must come BEFORE allauth.urls to intercept the redirect
     path(

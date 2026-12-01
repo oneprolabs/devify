@@ -54,6 +54,13 @@ describe('OAuth callback destination', () => {
     wrapper.unmount()
   })
 
+  it('resumes the signed cloud authorize request after web login', async () => {
+    const next = '/auth/agent/authorize?request=signed-request'
+    const wrapper = await mountCallback({ access_token: 'access', next })
+    expect(push).toHaveBeenCalledWith(next)
+    wrapper.unmount()
+  })
+
   it('falls back to the workspace when no next path is given', async () => {
     const wrapper = await mountCallback({
       access_token: 'access',

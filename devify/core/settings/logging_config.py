@@ -148,6 +148,9 @@ def configure_logging(log_level="INFO"):
                 "handlers": ["console"],
                 "propagate": False,
             },
+            # OAuth and MCP debug traces can contain credentials or data.
+            "oauthlib": {"level": "WARNING"},
+            "mcp": {"level": "WARNING"},
             # Suppress flanker warnings
             "flanker": {
                 "level": "ERROR",

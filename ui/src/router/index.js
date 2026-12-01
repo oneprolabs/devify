@@ -20,6 +20,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/auth/agent/authorize',
+    name: 'AgentAuthorize',
+    component: () => import('@/pages/AgentAuthorize.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/register',
     name: 'Register',
     component: () => import('@/pages/Auth.vue'),

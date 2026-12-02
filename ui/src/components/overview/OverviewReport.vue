@@ -32,6 +32,16 @@
         <span class="report-preview">{{ preview }}</span>
       </span>
     </button>
+    <div v-else-if="loading && !available" role="status" aria-busy="true">
+      <span class="sr-only">正在加载报告…</span>
+      <div aria-hidden="true" class="report-content motion-safe:animate-pulse">
+        <span class="h-[42px] w-[38px] flex-none rounded-[9px] bg-chip"></span>
+        <span class="flex min-w-0 flex-1 flex-col gap-2.5 pt-1">
+          <span class="h-2.5 w-28 max-w-full rounded bg-chip"></span>
+          <span class="h-2 w-52 max-w-full rounded bg-line-soft"></span>
+        </span>
+      </div>
+    </div>
     <p v-else class="empty">{{ available ? '还没有报告' : '报告暂不可用' }}</p>
     <button type="button" class="report-action" @click="$emit('open')">
       查看全部报告 →
@@ -45,7 +55,8 @@ import { formatDate } from './formatters'
 
 const props = defineProps({
   report: { type: Object, default: null },
-  available: { type: Boolean, required: true }
+  available: { type: Boolean, required: true },
+  loading: Boolean
 })
 defineEmits(['open'])
 

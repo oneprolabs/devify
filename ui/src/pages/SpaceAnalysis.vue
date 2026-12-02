@@ -1,7 +1,9 @@
 <template>
   <AppLayout :padded="false">
     <div class="analysis-page">
-      <div v-if="error" class="ws-alert" role="alert">{{ error }}</div>
+      <div v-if="error || spaceError" class="ws-alert" role="alert">
+        {{ error || spaceError }}
+      </div>
 
       <div class="analysis-body">
         <div class="analysis-main">
@@ -107,7 +109,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -126,6 +128,7 @@ const router = useRouter()
 const route = useRoute()
 
 const space = ref(null)
+const spaceError = ref('')
 const activeTab = ref('events')
 const items = ref({ notes: [], events: [], reports: [] })
 const selected = ref(null)
@@ -161,15 +164,6 @@ function tabFromRoute() {
   if (route.query.tab === 'reports' || route.query.report) return 'reports'
   if (route.query.tab === 'notes' || route.query.note) return 'notes'
   return 'events'
-}
-
-const loadSpace = async () => {
-  const response = await spacesApi.getSpaces()
-  const data = response.data.data || response.data
-  space.value =
-    (Array.isArray(data) ? data : data.list || []).find(
-      (item) => String(item.id) === String(props.spaceId)
-    ) || null
 }
 
 let listRequestId = 0
@@ -401,7 +395,34 @@ const addEvidence = async (messageId) => {
 }
 
 watch(
+  () => props.spaceId,
+  async (spaceId, _previous, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    space.value = null
+    spaceError.value = ''
+    try {
+      const response = await spacesApi.getSpaces()
+      if (!current) return
+      const data = response.data.data || response.data
+      space.value =
+        (Array.isArray(data) ? data : data.list || []).find(
+          (item) => String(item.id) === String(spaceId)
+        ) || null
+    } catch (requestError) {
+      if (current)
+        spaceError.value =
+          requestError.response?.data?.detail || t('spaces.loadError')
+    }
+  },
+  { immediate: true }
+)
+
+watch(
   () => [
+    props.spaceId,
     route.query.tab,
     route.query.panel,
     route.query.event,
@@ -409,27 +430,16 @@ watch(
     route.query.report
   ],
   () => {
-    if (route.query.panel === 'ask') return
+    if (route.query.panel === 'ask') {
+      ++listRequestId
+      ++detailRequestId
+      return
+    }
     activeTab.value = tabFromRoute()
-    loadActive()
-  }
+    void loadActive()
+  },
+  { immediate: true }
 )
-watch(
-  () => props.spaceId,
-  async () => {
-    await loadSpace()
-    await loadActive()
-  }
-)
-onMounted(async () => {
-  activeTab.value = tabFromRoute()
-  try {
-    await loadSpace()
-    await loadActive()
-  } catch (requestError) {
-    error.value = requestError.response?.data?.detail || t('spaces.loadError')
-  }
-})
 </script>
 
 <style scoped>

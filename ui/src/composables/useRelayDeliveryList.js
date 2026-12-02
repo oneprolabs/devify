@@ -149,16 +149,16 @@ export function useRelayDeliveryList({ loadSubscriptions, activeTab }) {
     loading.value = true
     try {
       deliveryPagination.value.page = 1
-      await Promise.all([
+      const results = await Promise.allSettled([
         loadSubscriptions(),
         loadDeliveries({ page: 1, append: false })
       ])
+      const failed = results.find((result) => result.status === 'rejected')
+      if (failed) throw failed.reason
     } catch (error) {
       showError(extractErrorMessage(error, t('common.error')))
     } finally {
       loading.value = false
-      deliveryLoading.value = false
-      loadingMoreDeliveries.value = false
     }
     await nextTick()
     refreshDeliveryLoadMoreObserver()

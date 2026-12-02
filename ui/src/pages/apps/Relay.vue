@@ -169,7 +169,7 @@
       </div>
 
       <div class="min-h-0 flex-1 overflow-y-auto">
-        <SkeletonRows v-if="loading" :count="5" />
+        <SkeletonRows v-if="deliveryLoading" :count="5" />
 
         <p
           v-else-if="!deliveryRows.length"
@@ -440,7 +440,7 @@ function startCreate() {
 
 const deliveryList = useRelayDeliveryList({ loadSubscriptions, activeTab })
 const {
-  loading,
+  deliveryLoading,
   deliveries,
   deliveryPagination,
   deliveryLoadMoreSentinel,

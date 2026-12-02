@@ -105,6 +105,26 @@ describe('SpaceSettings', () => {
     expect(download.attributes('target')).toBe('_blank')
   })
 
+  it('shows devices and processing defaults while cloud usage is pending', async () => {
+    let resolveUsage
+    spacesApi.getQuotaUsage.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveUsage = resolve
+      })
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('MacBook Pro · 工作')
+    expect(wrapper.text()).toContain('自动处理')
+    expect(wrapper.text()).toContain('正在加载云端用量')
+
+    resolveUsage({ data: { data: { usage: { message_count: 12 } } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('12 条消息')
+    wrapper.unmount()
+  })
+
   it('refreshes device presence while the settings page remains open', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     let wrapper

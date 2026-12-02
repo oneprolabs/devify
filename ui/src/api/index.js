@@ -17,7 +17,43 @@ const api = axios.create({
   withCredentials: true
 })
 
-let refreshTokenPromise = null
+let refreshRequest
+let sessionCredential
+let sessionId = 0
+
+export function authSessionKey() {
+  const access = localStorage.getItem('access_token')
+  const credential = access && (localStorage.getItem('refresh_token') || access)
+  if (credential !== sessionCredential) {
+    sessionCredential = credential
+    sessionId += 1
+  }
+  return credential ? sessionId : null
+}
+
+const pendingReads = new Map()
+
+// Share only identical, in-flight reads within the same signed-in session.
+export function getShared(url, params) {
+  const session = authSessionKey()
+  if (session === null) return api.get(url, { params })
+
+  const key = `${session}:${api.getUri({ url, params })}`
+  const pending = pendingReads.get(key)
+  if (pending) return pending
+
+  const request = api
+    .get(url, { params, _authSession: session })
+    .then((response) => {
+      if (session !== authSessionKey()) {
+        throw new axios.CanceledError('Session changed')
+      }
+      return response
+    })
+    .finally(() => pendingReads.delete(key))
+  pendingReads.set(key, request)
+  return request
+}
 
 function isAuthEndpoint(url = '') {
   return (
@@ -65,8 +101,19 @@ function redirectToLogin() {
   }
 }
 
+function rejectSession() {
+  localStorage.removeItem('access_token')
+  localStorage.removeItem('refresh_token')
+  redirectToLogin()
+}
+
 api.interceptors.request.use(
   (config) => {
+    const session = authSessionKey()
+    if (config._authSession !== undefined && config._authSession !== session) {
+      throw new axios.CanceledError('Session changed')
+    }
+    config._authSession = session
     const token = localStorage.getItem('access_token')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
@@ -101,24 +148,40 @@ api.interceptors.response.use(
     }
 
     if (error.response?.status === 401 && !originalRequest._retry) {
+      const session = originalRequest._authSession
+      if (session !== authSessionKey()) {
+        throw new axios.CanceledError('Session changed')
+      }
       originalRequest._retry = true
 
-      // Try to refresh token
+      const accessToken = localStorage.getItem('access_token')
+      // Another request may already have refreshed this session.
+      if (
+        accessToken &&
+        originalRequest.headers.Authorization !== `Bearer ${accessToken}`
+      ) {
+        return api(originalRequest)
+      }
+
       const refreshToken = localStorage.getItem('refresh_token')
       if (refreshToken) {
         try {
-          if (!refreshTokenPromise) {
-            refreshTokenPromise = api
+          if (refreshRequest?.token !== refreshToken) {
+            const promise = api
               .post('/v1/auth/token/refresh', {
                 refresh: refreshToken
               })
               .then(extractResponseData)
               .finally(() => {
-                refreshTokenPromise = null
+                if (refreshRequest?.promise === promise) refreshRequest = null
               })
+            refreshRequest = { token: refreshToken, promise }
           }
 
-          const refreshResponse = await refreshTokenPromise
+          const refreshResponse = await refreshRequest.promise
+          if (session !== authSessionKey()) {
+            throw new axios.CanceledError('Session changed')
+          }
           const newAccessToken = refreshResponse?.access
 
           if (!newAccessToken) {
@@ -127,22 +190,19 @@ api.interceptors.response.use(
 
           localStorage.setItem('access_token', newAccessToken)
 
-          // Retry original request with new token
-          originalRequest.headers = originalRequest.headers || {}
-          originalRequest.headers.Authorization = `Bearer ${newAccessToken}`
           return api(originalRequest)
         } catch (refreshError) {
-          // Refresh failed, redirect to login
-          localStorage.removeItem('access_token')
-          localStorage.removeItem('refresh_token')
-          redirectToLogin()
+          const status = refreshError.response?.status
+          if (
+            session === authSessionKey() &&
+            (status === 400 || status === 401)
+          ) {
+            rejectSession()
+          }
           return Promise.reject(refreshError)
         }
       } else {
-        // No refresh token, redirect to login
-        localStorage.removeItem('access_token')
-        localStorage.removeItem('refresh_token')
-        redirectToLogin()
+        rejectSession()
         return Promise.reject(error)
       }
     }

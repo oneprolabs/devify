@@ -114,6 +114,24 @@ describe('SpaceChats', () => {
     expect(wrapper.text()).toContain('待处理')
   })
 
+  it('shows the conversation list while the first transcript is pending', async () => {
+    let resolveMessages
+    spacesApi.getMessages.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveMessages = resolve
+      })
+    )
+    const wrapper = await mountPage()
+
+    expect(wrapper.get('.conv-row').text()).toContain('项目群')
+    expect(wrapper.find('.msg-av').exists()).toBe(false)
+
+    resolveMessages({ data: { data: { list: [message] } } })
+    await flushPromises()
+    expect(wrapper.find('.msg-av').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('opens the raw transcript first with sender avatars', async () => {
     const wrapper = await mountPage()
 

@@ -14,7 +14,7 @@
             type="button"
             class="refresh"
             :disabled="loading"
-            @click="load"
+            @click="load()"
           >
             <svg
               aria-hidden="true"
@@ -46,8 +46,18 @@
         </div>
 
         <div v-if="error" class="error" role="alert">{{ error }}</div>
-        <div v-if="loading && !showOverview" class="state" aria-busy="true">
-          正在加载个人工作台…
+        <div
+          v-if="loading && !showOverview"
+          class="state"
+          aria-busy="true"
+          role="status"
+        >
+          <span class="sr-only">正在加载个人工作台…</span>
+          <SkeletonRows
+            :count="2"
+            aria-hidden="true"
+            class="motion-safe:animate-pulse"
+          />
         </div>
         <template v-if="!loading && needsTakeover">
           <section class="device-card takeover">
@@ -129,6 +139,16 @@
                   uploadStatusText(latestUpload.status)
                 }}</span>
               </div>
+              <strong
+                v-else-if="uploads === null && pendingSources.has('uploads')"
+                aria-busy="true"
+              >
+                <span
+                  aria-hidden="true"
+                  class="inline-block h-2.5 w-20 rounded bg-chip align-middle motion-safe:animate-pulse"
+                ></span>
+                <span class="sr-only">正在加载最近一次上传…</span>
+              </strong>
               <strong v-else>{{
                 uploads === null ? '上传记录暂不可用' : '还没有上传记录'
               }}</strong>
@@ -144,7 +164,14 @@
               @click="go(stat.target)"
             >
               <span class="stat-heading">{{ stat.label }}</span>
-              <strong>{{ stat.value }}</strong>
+              <strong v-if="stat.pending" aria-busy="true" class="h-7">
+                <span
+                  aria-hidden="true"
+                  class="inline-block h-[18px] w-[18px] rounded-full border-2 border-accent/25 border-t-accent align-middle motion-safe:animate-spin"
+                ></span>
+                <span class="sr-only">加载中…</span>
+              </strong>
+              <strong v-else>{{ stat.value }}</strong>
               <small>{{ stat.detail }}</small>
               <span class="stat-icon" :class="stat.target" aria-hidden="true">
                 <svg
@@ -200,10 +227,12 @@
           </section>
 
           <OverviewActivity
-            :events="openEventsList"
-            :events-available="eventsAvailable"
+            :events="unfinishedEvents?.items || []"
+            :events-available="unfinishedEvents !== null"
+            :events-loading="eventsLoading"
             :uploads="uploads || []"
             :uploads-available="uploads !== null"
+            :uploads-loading="pendingSources.has('uploads')"
             @events="go('events')"
             @sync="go('sync')"
             @open-event="openEvent"
@@ -211,6 +240,7 @@
           <OverviewReport
             :report="latestReport"
             :available="reports !== null"
+            :loading="pendingSources.has('reports')"
             @open="go('reports')"
           />
 
@@ -231,6 +261,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import SkeletonRows from '@/components/ui/SkeletonRows.vue'
 import OverviewActivity from '@/components/overview/OverviewActivity.vue'
 import OverviewReport from '@/components/overview/OverviewReport.vue'
 import {
@@ -243,17 +274,18 @@ import { authApi } from '@/api/auth'
 import apiConfig from '@/config/api'
 
 const props = defineProps({
-  spaceId: { type: [String, Number], required: true }
+  spaceId: { type: [String, Number], required: true },
+  workspaceSpace: { type: Object, default: null }
 })
 const router = useRouter()
 const loading = ref(false)
+const pendingSources = ref(new Set())
 const needsTakeover = ref(false)
 const showOverview = ref(false)
 const takingOver = ref(false)
 const error = ref('')
 const refreshedAt = ref(null)
-const openEvents = ref(null)
-const inProgressEvents = ref(null)
+const unfinishedEvents = ref(null)
 const reports = ref(null)
 const uploads = ref(null)
 const conversations = ref(null)
@@ -294,38 +326,7 @@ async function loadDesktopDevices(version) {
   }
 }
 
-// Each status is ordered by the server. Merging its first page of up to 100
-// items is sufficient for the first 100 across both known unfinished statuses.
-const eventsAvailable = computed(
-  () => openEvents.value !== null && inProgressEvents.value !== null
-)
-const mergedEvents = computed(() =>
-  [...(openEvents.value || []), ...(inProgressEvents.value || [])]
-    .sort((a, b) => {
-      const date = (item) => {
-        const value = Date.parse(item.last_activity_at)
-        return Number.isNaN(value) ? -Infinity : value
-      }
-      const aDate = date(a)
-      const bDate = date(b)
-      if (aDate !== bDate) return bDate > aDate ? 1 : -1
-      // Date.parse truncates microseconds, but the backend orders by them.
-      const micros = (item) =>
-        Number(
-          (
-            String(item.last_activity_at || '').match(
-              /\.(\d+)(?=Z|[+-]\d\d:\d\d$)/
-            )?.[1] || ''
-          )
-            .padEnd(6, '0')
-            .slice(3, 6)
-        )
-      const difference = micros(b) - micros(a)
-      return difference || Number(b.id) - Number(a.id)
-    })
-    .slice(0, 100)
-)
-const openEventsList = computed(() => mergedEvents.value.slice(0, 5))
+const eventsLoading = computed(() => pendingSources.value.has('events'))
 const enabledTopics = computed(() => {
   if (
     !topics.value ||
@@ -352,22 +353,28 @@ const stats = computed(() => [
   {
     target: 'chats',
     label: '云端会话',
+    pending:
+      conversations.value === null && pendingSources.value.has('conversations'),
     value: conversations.value?.length ?? '—',
     detail: '当前加载的会话'
   },
   {
     target: 'events',
     label: '未完成事件',
-    value: eventsAvailable.value ? mergedEvents.value.length : '—',
-    detail: '最多加载前 100 个已知状态的未完成事件'
+    pending: unfinishedEvents.value === null && eventsLoading.value,
+    value: unfinishedEvents.value?.total ?? '—',
+    detail: '未完成与进行中的事件总数'
   },
   {
     target: 'topics',
     label: '主题订阅',
+    pending: topics.value === null && pendingSources.value.has('topics'),
     value: topics.value?.length ?? '—',
     detail:
       topics.value === null
-        ? '数据暂不可用'
+        ? pendingSources.value.has('topics')
+          ? ''
+          : '数据暂不可用'
         : enabledTopics.value === null
           ? '启用状态未知'
           : `${enabledTopics.value} 个已启用`
@@ -375,6 +382,8 @@ const stats = computed(() => [
   {
     target: 'sync',
     label: '会话消息',
+    pending:
+      conversations.value === null && pendingSources.value.has('conversations'),
     value: messageCount.value,
     detail: '已列出会话的消息数'
   }
@@ -387,21 +396,22 @@ const list = (response) => {
   return data.list
 }
 
-async function load() {
+async function load(workspaceSpace = null) {
   const version = ++requestVersion
   void loadDesktopDevices(version)
   const spaceId = props.spaceId
   loading.value = true
+  pendingSources.value = new Set()
   error.value = ''
   try {
-    const spacesResponse = await spacesApi.getSpaces()
-    if (version !== requestVersion) return
-    const spaces = unwrap(spacesResponse)
-    const spaceList = Array.isArray(spaces) ? spaces : spaces?.list
-    if (!Array.isArray(spaceList)) throw new Error('空间列表数据格式无效')
-    const current = spaceList.find(
-      (item) => String(item.id) === String(spaceId)
-    )
+    let current = workspaceSpace
+    if (!current || String(current.id) !== String(spaceId)) {
+      const spaces = unwrap(await spacesApi.getSpaces())
+      if (version !== requestVersion) return
+      const spaceList = Array.isArray(spaces) ? spaces : spaces?.list
+      if (!Array.isArray(spaceList)) throw new Error('空间列表数据格式无效')
+      current = spaceList.find((item) => String(item.id) === String(spaceId))
+    }
     if (current?.is_global_admin && !current.admin_takeover_active) {
       needsTakeover.value = true
       return
@@ -410,41 +420,46 @@ async function load() {
     showOverview.value = true
     const sources = [
       {
+        key: 'events',
         name: '未完成事件',
-        target: openEvents,
+        target: unfinishedEvents,
         fetch: () =>
-          spacesApi.getEvents(spaceId, { status: 'open', page_size: 100 }),
-        parse: list
+          spacesApi.getEvents(spaceId, { status: 'unfinished', page_size: 5 }),
+        parse: (response) => {
+          const items = list(response)
+          const total = unwrap(response)?.pagination?.total
+          return {
+            items,
+            total:
+              Number.isSafeInteger(total) && total >= items.length
+                ? total
+                : null
+          }
+        }
       },
       {
-        name: '进行中事件',
-        target: inProgressEvents,
-        fetch: () =>
-          spacesApi.getEvents(spaceId, {
-            status: 'in_progress',
-            page_size: 100
-          }),
-        parse: list
-      },
-      {
+        key: 'reports',
         name: '报告',
         target: reports,
-        fetch: () => spacesApi.getReports(spaceId, { page_size: 20 }),
+        fetch: () => spacesApi.getReports(spaceId, { page_size: 1 }),
         parse: list
       },
       {
+        key: 'uploads',
         name: '同步记录',
         target: uploads,
         fetch: () => spacesApi.getUploads(spaceId, { page_size: 20 }),
         parse: list
       },
       {
+        key: 'conversations',
         name: '会话',
         target: conversations,
         fetch: () => spacesApi.getConversations(spaceId, { page_size: 100 }),
         parse: list
       },
       {
+        key: 'topics',
         name: '主题',
         target: topics,
         fetch: () => spacesApi.getTopics(spaceId),
@@ -455,24 +470,26 @@ async function load() {
         }
       }
     ]
-    const results = await Promise.allSettled(
-      sources.map(({ fetch, parse }) =>
-        Promise.resolve().then(fetch).then(parse)
-      )
-    )
-    if (version !== requestVersion) return
+    pendingSources.value = new Set(sources.map(({ key }) => key))
     const failed = []
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled')
-        sources[index].target.value = result.value
-      else failed.push({ name: sources[index].name, reason: result.reason })
-    })
-    if (failed.length) {
-      const detail = failed
-        .map(({ reason }) => reason?.response?.data?.detail)
-        .find((value) => typeof value === 'string')
-      error.value = `${failed.map(({ name }) => name).join('、')}加载失败${detail ? `：${detail}` : '。'} 已展示可用数据，之前的数据可能已过期。`
-    } else {
+    await Promise.all(
+      sources.map(async ({ key, name, target, fetch, parse }) => {
+        try {
+          const data = parse(await fetch())
+          if (version === requestVersion) target.value = data
+        } catch (reason) {
+          if (version !== requestVersion) return
+          failed.push({ name, reason })
+          const detail = failed
+            .map(({ reason }) => reason?.response?.data?.detail)
+            .find((value) => typeof value === 'string')
+          error.value = `${failed.map(({ name }) => name).join('、')}加载失败${detail ? `：${detail}` : '。'} 已展示可用数据，之前的数据可能已过期。`
+        } finally {
+          if (version === requestVersion) pendingSources.value.delete(key)
+        }
+      })
+    )
+    if (version === requestVersion && !failed.length) {
       refreshedAt.value = new Date()
     }
   } catch (requestError) {
@@ -525,13 +542,12 @@ watch(
     showOverview.value = false
     takingOver.value = false
     refreshedAt.value = null
-    openEvents.value = null
-    inProgressEvents.value = null
+    unfinishedEvents.value = null
     reports.value = null
     uploads.value = null
     conversations.value = null
     topics.value = null
-    load()
+    load(props.workspaceSpace)
   },
   { immediate: true }
 )

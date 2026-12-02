@@ -28,9 +28,25 @@
 
         <div
           v-if="loadingSettings && activeSettingsTab !== 'agent'"
+          role="status"
           class="border-b border-line bg-app-sub px-4 py-2 text-sm text-ink-2 md:px-7"
         >
           {{ t('settings.loadingSettings') }}
+        </div>
+        <div
+          v-else-if="errorMessage && activeSettingsTab !== 'agent'"
+          role="alert"
+          class="flex items-center gap-3 border-b border-line bg-bad-soft px-4 py-2 text-sm text-bad md:px-7"
+        >
+          <span>{{ errorMessage }}</span>
+          <BaseButton
+            type="button"
+            variant="outline"
+            size="sm"
+            @click="loadSettings"
+          >
+            {{ t('common.retry') }}
+          </BaseButton>
         </div>
 
         <div class="min-h-0 flex-1 overflow-y-auto p-4 md:p-7">
@@ -63,7 +79,10 @@
               :description="t('settings.aiEmailDesc')"
             >
               <div
-                v-if="loadingSettings"
+                v-if="
+                  loadingSettings &&
+                  userStore.userInfo?.virtual_email === undefined
+                "
                 class="h-[52px] animate-pulse rounded-[9px] bg-chip"
               ></div>
               <template v-else-if="hasDisplayedAiEmail">
@@ -159,7 +178,9 @@
                   />
                 </svg>
                 <span class="flex min-w-0 flex-1 flex-col gap-px">
-                  <span class="text-[calc(13px*var(--fs))] font-medium text-ink">
+                  <span
+                    class="text-[calc(13px*var(--fs))] font-medium text-ink"
+                  >
                     {{
                       isOauth
                         ? t('settings.oauthAuth')
@@ -191,11 +212,17 @@
                 {{ t('settings.oauthPasswordChangeInfo') }}
               </p>
 
-              <p v-if="resetEmailSent" class="text-[calc(11.5px*var(--fs))] text-ok">
+              <p
+                v-if="resetEmailSent"
+                class="text-[calc(11.5px*var(--fs))] text-ok"
+              >
                 {{ t('settings.passwordResetEmailSent') }} ·
                 {{ t('settings.passwordResetEmailSentDesc') }}
               </p>
-              <p v-if="resetEmailError" class="text-[calc(11.5px*var(--fs))] text-bad">
+              <p
+                v-if="resetEmailError"
+                class="text-[calc(11.5px*var(--fs))] text-bad"
+              >
                 {{ resetEmailError }}
               </p>
             </SettingsRow>
@@ -292,7 +319,7 @@
                   variant="primary"
                   class="w-full sm:w-auto"
                   :loading="savingPreferences"
-                  :disabled="savingPreferences"
+                  :disabled="savingPreferences || settingsUnavailable"
                   @click="savePreferences"
                 >
                   {{
@@ -357,7 +384,7 @@
                     variant="primary"
                     class="w-full sm:w-auto"
                     :loading="savingEmailConfig"
-                    :disabled="savingEmailConfig"
+                    :disabled="savingEmailConfig || settingsUnavailable"
                   >
                     {{ saveEmailButtonLabel }}
                   </BaseButton>
@@ -487,6 +514,9 @@ const loadingSettings = ref(true)
 const savingPreferences = ref(false)
 const savingEmailConfig = ref(false)
 const errorMessage = ref('')
+const settingsUnavailable = computed(
+  () => loadingSettings.value || Boolean(errorMessage.value)
+)
 const preferenceError = ref('')
 const preferenceSuccess = ref('')
 const emailError = ref('')
@@ -635,11 +665,12 @@ async function loadSettings() {
   errorMessage.value = ''
 
   try {
-    if (!userStore.userInfo || !userStore.userInfo.virtual_email) {
-      await userStore.checkAuthStatus()
-    }
-
-    const settingsList = await settingsApi.getSettingsList()
+    const [settingsList] = await Promise.all([
+      settingsApi.getSettingsList(),
+      userStore.userInfo?.virtual_email === undefined
+        ? userStore.checkAuthStatus()
+        : null
+    ])
     const settingsByKey = Object.fromEntries(
       settingsList.map((setting) => [setting.key, setting])
     )
@@ -660,7 +691,10 @@ async function loadSettings() {
     normalizeEmailConfig(settingsByKey.email_config?.value)
   } catch (error) {
     console.error('Failed to load settings:', error)
-    errorMessage.value = extractErrorMessage(error, t('settings.settingsError'))
+    errorMessage.value = extractErrorMessage(
+      error,
+      t('settings.loadSettingsError')
+    )
   } finally {
     loadingSettings.value = false
   }
@@ -703,6 +737,7 @@ function setSectionError(section, message) {
 }
 
 async function savePreferences() {
+  if (settingsUnavailable.value) return
   savingPreferences.value = true
   clearSectionFeedback('preference')
 
@@ -740,6 +775,7 @@ async function savePreferences() {
 }
 
 async function saveEmailConfig() {
+  if (settingsUnavailable.value) return
   savingEmailConfig.value = true
   clearSectionFeedback('email')
 

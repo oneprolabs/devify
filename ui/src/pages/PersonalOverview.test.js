@@ -39,6 +39,12 @@ const paginated = (list) => ({
     }
   }
 })
+function eventPage(rows, pageSize) {
+  const response = paginated(rows.slice(0, pageSize))
+  response.data.data.pagination.total = rows.length
+  return response
+}
+
 const events = [
   { id: 1, title: '待处理事件一', status: 'open', tags: [{ label: '客户' }] },
   { id: 2, title: '已完成事件', status: 'done', tags: [] },
@@ -115,10 +121,9 @@ describe('PersonalOverview', () => {
       data: { data: [{ device_id: 'device-1', status: 'active' }] }
     })
     spacesApi.getSpaces.mockResolvedValue({ data: { data: [space] } })
-    spacesApi.getEvents.mockImplementation((id, { status }) =>
-      Promise.resolve(
-        paginated(events.filter((event) => event.status === status))
-      )
+    const unfinished = events.filter((event) => event.status !== 'done')
+    spacesApi.getEvents.mockImplementation((_id, { page_size }) =>
+      Promise.resolve(eventPage(unfinished, page_size))
     )
     spacesApi.getReports.mockResolvedValue(paginated(reports))
     spacesApi.getUploads.mockResolvedValue(paginated(uploads))
@@ -170,16 +175,13 @@ describe('PersonalOverview', () => {
     await flushPromises()
 
     expect(spacesApi.getSpaces).toHaveBeenCalledOnce()
+    expect(spacesApi.getEvents).toHaveBeenCalledOnce()
     expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'open',
-      page_size: 100
-    })
-    expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'in_progress',
-      page_size: 100
+      status: 'unfinished',
+      page_size: 5
     })
     expect(spacesApi.getReports).toHaveBeenCalledWith(spaceId, {
-      page_size: 20
+      page_size: 1
     })
     expect(spacesApi.getUploads).toHaveBeenCalledWith(spaceId, {
       page_size: 20
@@ -370,35 +372,21 @@ describe('PersonalOverview', () => {
     expectMetric(wrapper, '会话消息', '42')
   })
 
-  it.each(['open', 'in_progress'])(
-    'retains the %s event source when its refresh fails',
-    async (failedStatus) => {
-      const wrapper = mountPage()
-      await flushPromises()
-      spacesApi.getEvents.mockImplementation((_id, { status }) =>
-        status === failedStatus
-          ? Promise.reject(new Error('network error'))
-          : Promise.resolve(paginated([]))
-      )
-      await button(wrapper, '刷新').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('[role="alert"]').text()).toContain('可能已过期')
-      expect(wrapper.text()).toContain(
-        failedStatus === 'open' ? '待处理事件一' : '待处理事件二'
-      )
-      expectMetric(wrapper, '未完成事件', failedStatus === 'open' ? '5' : '1')
-      expect(wrapper.text()).toContain('最新客户报告')
-    }
-  )
+  it('retains the previous event list and count when its refresh fails', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    spacesApi.getEvents.mockRejectedValueOnce(new Error('network error'))
+    await button(wrapper, '刷新').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain(
+      '未完成事件加载失败'
+    )
+    expect(wrapper.text()).toContain('待处理事件一')
+    expectMetric(wrapper, '未完成事件', '6')
+  })
 
   it('shows available sources and unknown placeholders on a partial first load', async () => {
-    spacesApi.getEvents.mockImplementation((_id, { status }) =>
-      status === 'in_progress'
-        ? Promise.reject(new Error('network error'))
-        : Promise.resolve(
-            paginated(events.filter((event) => event.status === status))
-          )
-    )
+    spacesApi.getEvents.mockRejectedValue(new Error('network error'))
     spacesApi.getUploads.mockRejectedValue(new Error('network error'))
     spacesApi.getReports.mockRejectedValue(new Error('network error'))
     spacesApi.getTopics.mockRejectedValue(new Error('network error'))
@@ -409,12 +397,62 @@ describe('PersonalOverview', () => {
     expectMetric(wrapper, '未完成事件', '—')
     expectMetric(wrapper, '主题订阅', '—')
     expectMetric(wrapper, '云端会话', '3')
-    expect(wrapper.text()).toContain('待处理事件一')
+    expect(wrapper.text()).toContain('事件暂不可用')
     expect(wrapper.text()).toContain('报告暂不可用')
     expect(wrapper.text()).toContain('同步记录暂不可用')
     expect(wrapper.text()).not.toContain('暂无同步记录')
     expect(wrapper.text()).not.toContain('还没有报告')
     expect(wrapper.find('.updated-at').exists()).toBe(false)
+  })
+
+  it('renders events and counts while the initial report is still pending', async () => {
+    let finishReport
+    spacesApi.getReports.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishReport = resolve
+      })
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expectMetric(wrapper, '云端会话', '3')
+    expect(wrapper.text()).toContain('待处理事件一')
+    expect(wrapper.find('section.report [aria-busy="true"]').exists()).toBe(
+      true
+    )
+    expect(wrapper.text()).not.toContain('报告暂不可用')
+
+    finishReport(paginated(reports))
+    await flushPromises()
+    expect(wrapper.text()).toContain('最新客户报告')
+    expect(wrapper.find('section.report [aria-busy="true"]').exists()).toBe(
+      false
+    )
+  })
+
+  it('shows only a spinner until the unfinished event count is ready', async () => {
+    let finishEvents
+    const pending = new Promise((resolve) => {
+      finishEvents = resolve
+    })
+    spacesApi.getEvents.mockReturnValue(pending)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const metric = button(wrapper, '未完成事件')
+    const visibleIndicator = metric.findAll(
+      '[aria-busy="true"] [aria-hidden="true"]'
+    )
+    expect(visibleIndicator).toHaveLength(1)
+    expect(visibleIndicator[0].classes()).toContain('motion-safe:animate-spin')
+    expect(metric.get('.sr-only').text()).toBe('加载中…')
+    expectMetric(wrapper, '云端会话', '3')
+
+    finishEvents(paginated([]))
+    await flushPromises()
+    expect(metric.find('[aria-busy="true"]').exists()).toBe(false)
+    expectMetric(wrapper, '未完成事件', '0')
+    wrapper.unmount()
   })
 
   it('keeps content visible during a slow refresh', async () => {
@@ -435,7 +473,7 @@ describe('PersonalOverview', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
-  it('merges the first pages of known unfinished statuses instead of filtering the first page of all events', async () => {
+  it('requests five unfinished events and displays the full server count', async () => {
     const done = Array.from({ length: 120 }, (_, index) => ({
       id: 500 + index,
       status: 'done',
@@ -464,47 +502,45 @@ describe('PersonalOverview', () => {
     }
     const dataset = [...done, unknown, ...open, ongoing]
     spacesApi.getEvents.mockImplementation((_id, { status, page_size }) => {
-      const filtered = dataset.filter((event) => event.status === status)
-      const response = paginated(filtered.slice(0, page_size))
-      response.data.data.pagination.total = filtered.length
-      response.data.data.pagination.next =
-        filtered.length > page_size ? '?page=2' : null
-      return Promise.resolve(response)
+      const unfinished = dataset
+        .filter(
+          (event) =>
+            status === 'unfinished' &&
+            ['open', 'in_progress'].includes(event.status)
+        )
+        .sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at))
+      return Promise.resolve(eventPage(unfinished, page_size))
     })
     const wrapper = mountPage()
     await flushPromises()
-    expect(spacesApi.getEvents).toHaveBeenCalledTimes(2)
-    expectMetric(wrapper, '未完成事件', '100')
-    expect(wrapper.text()).toContain('最多加载前 100 个已知状态的未完成事件')
+    expect(spacesApi.getEvents).toHaveBeenCalledOnce()
+    expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
+      status: 'unfinished',
+      page_size: 5
+    })
+    expectMetric(wrapper, '未完成事件', '121')
     expect(wrapper.findAll('.event-row')[0].text()).toContain('最新进行中')
     expect(wrapper.text()).toContain('待处理0')
     expect(wrapper.text()).not.toContain('已完成事件样例')
     expect(wrapper.text()).not.toContain('未知状态')
   })
 
-  it('orders equal-millisecond event times using backend microsecond precision', async () => {
-    spacesApi.getEvents.mockImplementation((_id, { status }) =>
-      Promise.resolve(
-        paginated(
-          status === 'open'
-            ? [
-                {
-                  id: 99,
-                  status,
-                  title: '较早微秒',
-                  last_activity_at: '2026-11-10T00:00:00.123001Z'
-                }
-              ]
-            : [
-                {
-                  id: 1,
-                  status,
-                  title: '较新微秒',
-                  last_activity_at: '2026-11-10T00:00:00.123999Z'
-                }
-              ]
-        )
-      )
+  it('keeps the event order returned by the server', async () => {
+    spacesApi.getEvents.mockResolvedValue(
+      paginated([
+        {
+          id: 1,
+          status: 'in_progress',
+          title: '较新微秒',
+          last_activity_at: '2026-11-10T00:00:00.123999Z'
+        },
+        {
+          id: 99,
+          status: 'open',
+          title: '较早微秒',
+          last_activity_at: '2026-11-10T00:00:00.123001Z'
+        }
+      ])
     )
     const wrapper = mountPage()
     await flushPromises()
@@ -550,8 +586,7 @@ describe('PersonalOverview', () => {
 
   it('keeps a late response from an old space from overwriting the current space', async () => {
     let finishOldEvents
-    spacesApi.getEvents.mockImplementation((id, { status }) => {
-      if (status === 'in_progress') return Promise.resolve(paginated([]))
+    spacesApi.getEvents.mockImplementation((id) => {
       if (id === 3)
         return new Promise((resolve) => {
           finishOldEvents = resolve
@@ -600,12 +635,8 @@ describe('PersonalOverview', () => {
       'Prepare default personal workspace'
     )
     expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'open',
-      page_size: 100
-    })
-    expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'in_progress',
-      page_size: 100
+      status: 'unfinished',
+      page_size: 5
     })
     expect(wrapper.text()).not.toContain('准备个人工作台')
     expectMetric(wrapper, '云端会话', '3')

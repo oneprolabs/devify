@@ -1,4 +1,4 @@
-import apiClient from './index'
+import apiClient, { getShared } from './index'
 
 function extractData(response) {
   const payload = response?.data
@@ -10,7 +10,10 @@ function extractData(response) {
 
 export const relayApi = {
   getApps(spaceId) {
-    return apiClient.get('/v1/apps', { params: spaceId ? { space_id: spaceId } : {} }).then(extractData)
+    return getShared(
+      '/v1/apps',
+      spaceId ? { space_id: spaceId } : undefined
+    ).then(extractData)
   },
 
   getStats() {

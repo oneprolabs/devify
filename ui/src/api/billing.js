@@ -1,4 +1,4 @@
-import apiClient from './index'
+import apiClient, { getShared } from './index'
 
 export const billingApi = {
   getPlans() {
@@ -10,7 +10,7 @@ export const billingApi = {
   },
 
   getCurrentSubscription() {
-    return apiClient.get('/billing/subscriptions/me').catch((error) => {
+    return getShared('/billing/subscriptions/me').catch((error) => {
       if (error?.response?.status === 404) {
         return { data: null }
       }
@@ -19,7 +19,7 @@ export const billingApi = {
   },
 
   getUserCredits() {
-    return apiClient.get('/billing/credits/me')
+    return getShared('/billing/credits/me')
   },
 
   getUsageStats(startDate, endDate) {

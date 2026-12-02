@@ -113,7 +113,7 @@ describe('SpaceOperations', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(spacesApi.getUploads).toHaveBeenCalledWith(3, {
-      page_size: 100,
+      page_size: 25,
       page: 1
     })
     expect(wrapper.text()).toContain('MacBook Pro · 工作')
@@ -129,20 +129,22 @@ describe('SpaceOperations', () => {
     spacesApi.getUploads.mockResolvedValue({
       data: {
         data: {
-          list: [{
-            ...uploads[0],
-            analysis_summary: {
-              state: '',
-              job_count: 0,
-              event_count: 0,
-              queued: false,
-              running: false,
-              failed: false,
-              partial: false,
-              retried: false,
-              duration_seconds: null
+          list: [
+            {
+              ...uploads[0],
+              analysis_summary: {
+                state: '',
+                job_count: 0,
+                event_count: 0,
+                queued: false,
+                running: false,
+                failed: false,
+                partial: false,
+                retried: false,
+                duration_seconds: null
+              }
             }
-          }],
+          ],
           pagination: { next: null }
         }
       }
@@ -167,7 +169,12 @@ describe('SpaceOperations', () => {
 
   it('counts parsing time from worker start instead of time spent waiting', async () => {
     spacesApi.getUploads.mockResolvedValue({
-      data: { data: { list: [{ ...uploads[0], worker_started_at: '2026-11-04T11:41:04Z' }], pagination: { next: null } } }
+      data: {
+        data: {
+          list: [{ ...uploads[0], worker_started_at: '2026-11-04T11:41:04Z' }],
+          pagination: { next: null }
+        }
+      }
     })
     const wrapper = mountPage()
     await flushPromises()
@@ -217,7 +224,12 @@ describe('SpaceOperations', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     let wrapper
     try {
-      const waiting = { ...uploads[0], status: 'processing', message_count: 0, worker_started_at: new Date().toISOString() }
+      const waiting = {
+        ...uploads[0],
+        status: 'processing',
+        message_count: 0,
+        worker_started_at: new Date().toISOString()
+      }
       spacesApi.getUploads.mockResolvedValue({
         data: { data: { list: [waiting], pagination: { next: null } } }
       })

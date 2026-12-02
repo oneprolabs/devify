@@ -85,7 +85,7 @@
             <div class="desktop-prompt-actions">
               <a
                 data-testid="desktop-download"
-                href="https://github.com/oneprolabs/devify-desktop-releases/releases/latest"
+                :href="apiConfig.endpoints.desktopDownload"
                 target="_blank"
                 rel="noopener noreferrer"
                 >下载 Mac 客户端</a
@@ -240,6 +240,7 @@ import {
 } from '@/components/overview/formatters'
 import { spacesApi } from '@/api/spaces'
 import { authApi } from '@/api/auth'
+import apiConfig from '@/config/api'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true }

@@ -33,7 +33,7 @@
               <a
                 class="ws-btn primary download-client"
                 data-testid="desktop-download"
-                href="https://github.com/oneprolabs/devify-desktop-releases/releases/latest"
+                :href="apiConfig.endpoints.desktopDownload"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -172,6 +172,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { authApi } from '@/api/auth'
 import { spacesApi } from '@/api/spaces'
+import apiConfig from '@/config/api'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true }

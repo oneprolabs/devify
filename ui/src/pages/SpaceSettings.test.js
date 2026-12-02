@@ -100,7 +100,7 @@ describe('SpaceSettings', () => {
     const download = wrapper.get('[data-testid="desktop-download"]')
     expect(download.text()).toContain('下载客户端')
     expect(download.attributes('href')).toBe(
-      'https://github.com/oneprolabs/devify-desktop-releases/releases/latest'
+      `${window.location.origin}/api/v1/desktop-download/macos-arm64/`
     )
     expect(download.attributes('target')).toBe('_blank')
   })

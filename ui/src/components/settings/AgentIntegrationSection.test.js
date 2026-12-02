@@ -10,7 +10,7 @@ vi.mock('@/api/index', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
 }))
 
-it('confirms the personal space and keeps event permission opt-in', async () => {
+it('uses the current personal space and the advertised read-only permissions', async () => {
   const info = {
     enabled: true,
     mcp_url: 'http://127.0.0.1:18080/api/mcp',
@@ -43,21 +43,31 @@ it('confirms the personal space and keeps event permission opt-in', async () => 
     locale: 'zh-CN',
     messages: { 'zh-CN': zhCN }
   })
-  const page = mount(AgentIntegrationSection, { global: { plugins: [i18n] } })
+  const page = mount(AgentIntegrationSection, {
+    props: { spaceId: 'personal' },
+    global: { plugins: [i18n] }
+  })
   await flushPromises()
-  expect(page.get('h2').classes()).toEqual(
-    expect.arrayContaining(['text-sm', 'font-medium', 'text-ink'])
+  expect(page.get('h2').text()).toBe('智能体集成')
+  expect(page.get('header h3').text()).toBe('aimychats-cloud')
+  const disclosure = page.get(
+    'button[aria-controls="agent-access-connections"]'
   )
-  expect(page.get('header > p').classes()).toContain('text-xs')
-  expect(page.get('article').classes()).toEqual(
-    expect.arrayContaining(['text-xs', 'text-ink-2'])
-  )
-  for (const label of ['刷新连接', '撤销授权']) {
-    const button = page.findAll('button').find((item) => item.text() === label)
-    expect(button.classes()).toContain('h-7')
-  }
-  expect(page.text()).toContain('我的空间')
-  expect(page.get('input[value="events:read"]').element.checked).toBe(false)
+  const connections = page.get('#agent-access-connections')
+  expect(disclosure.text()).toContain('1 个连接')
+  expect(disclosure.attributes('aria-expanded')).toBe('false')
+  expect(connections.element.style.display).toBe('none')
+  await disclosure.trigger('click')
+  expect(disclosure.attributes('aria-expanded')).toBe('true')
+  expect(connections.element.style.display).not.toBe('none')
+  expect(page.get('article').text()).toContain('我的空间')
+  expect(page.get('article').text()).toContain('待验证')
+  await disclosure.trigger('click')
+  expect(disclosure.attributes('aria-expanded')).toBe('false')
+  expect(connections.element.style.display).toBe('none')
+  await disclosure.trigger('click')
+  expect(page.find('input[type=checkbox]').exists()).toBe(false)
+  expect(page.findAll('form select')).toHaveLength(1)
   expect(page.findAll('form button')).toHaveLength(1)
   expect(page.get('button[type=submit]').text()).toBe('生成连接提示词')
   await page.get('form').trigger('submit')
@@ -65,7 +75,7 @@ it('confirms the personal space and keeps event permission opt-in', async () => 
   expect(issue).toHaveBeenCalledWith({
     space_id: 'personal',
     days: 30,
-    scopes: ['todos:read', 'reports:read', 'email:read'],
+    scopes: ['todos:read', 'reports:read', 'email:read', 'events:read'],
     client: 'native'
   })
   const prompt = page.get('textarea').element.value
@@ -83,8 +93,27 @@ it('confirms the personal space and keeps event permission opt-in', async () => 
   expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
   expect(page.text()).not.toContain('复制连接凭据')
   expect(page.text()).not.toContain('已连接')
-  await page.get('input[value="events:read"]').setValue(true)
+  await page.get('select').setValue(7)
   expect(page.find('textarea').exists()).toBe(false)
+  const integration = vi.mocked(agentAccess.integration)
+  const revoke = vi.spyOn(agentAccess, 'revoke').mockResolvedValue()
+  integration.mockResolvedValueOnce({ ...info, connections: [] })
+  await page
+    .findAll('button')
+    .find((node) => node.text() === zhCN.agentAccess.revoke)
+    .trigger('click')
+  await flushPromises()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(2)
+  expect(page.text()).toContain('暂无有效授权')
+  integration.mockResolvedValueOnce(info)
+  await page
+    .findAll('button')
+    .find((node) => node.text() === zhCN.agentAccess.refreshConnections)
+    .trigger('click')
+  await flushPromises()
+  expect(page.get('article').text()).toContain('Codex')
+  await page.setProps({ spaceId: 'other-space' })
+  expect(page.find('section').exists()).toBe(false)
   page.unmount()
   vi.restoreAllMocks()
 })
@@ -118,7 +147,10 @@ it('keeps a single prompt even when the backend advertises a WorkBuddy package',
     locale: 'zh-CN',
     messages: { 'zh-CN': zhCN }
   })
-  const page = mount(AgentIntegrationSection, { global: { plugins: [i18n] } })
+  const page = mount(AgentIntegrationSection, {
+    props: { spaceId: 'personal' },
+    global: { plugins: [i18n] }
+  })
   try {
     await flushPromises()
     expect(page.findAll('form button')).toHaveLength(1)
@@ -129,6 +161,11 @@ it('keeps a single prompt even when the backend advertises a WorkBuddy package',
       expect.objectContaining({ client: 'native' })
     )
     const prompt = page.get('textarea').element.value
+    expect(page.get('header h3').text()).toBe('aimychats-cloud')
+    expect(prompt).toContain(
+      '验证成功后只回复「aimychats-cloud 已安装并连接成功」'
+    )
+    expect(prompt).not.toContain('aimychats-cloud-direct')
     expect(prompt).toContain('WorkBuddy')
     expect(prompt).toContain('single-use-code')
     expect(prompt).toContain('https://app.aimychats.com/SETUP.md')
@@ -171,7 +208,10 @@ it('does not start polling when issuance finishes after leaving settings', async
     locale: 'zh-CN',
     messages: { 'zh-CN': zhCN }
   })
-  const page = mount(AgentIntegrationSection, { global: { plugins: [i18n] } })
+  const page = mount(AgentIntegrationSection, {
+    props: { spaceId: 'personal' },
+    global: { plugins: [i18n] }
+  })
   try {
     await flushPromises()
     expect(integration).toHaveBeenCalledOnce()

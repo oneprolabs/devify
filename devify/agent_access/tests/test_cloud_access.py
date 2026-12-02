@@ -231,6 +231,13 @@ def test_install_oauth_query_and_revoke(access):
         "get_email",
     }
     assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
+    description = next(
+        tool["description"] for tool in tools if tool["name"] == "list_todos"
+    )
+    assert "chat-derived to-dos assigned to the current user" in description
+    assert "Defaults to unfinished" in description
+    assert "Email to-dos are not supported" in description
+    assert "Use this tool by default for to-do requests" in description
     report = call(
         client,
         token,

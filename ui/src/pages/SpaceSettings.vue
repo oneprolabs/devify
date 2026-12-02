@@ -42,7 +42,10 @@
               </a>
             </div>
             <div class="ws-listcard">
-              <div v-if="loading && !devices.length" class="ws-state">
+              <div
+                v-if="pendingSections.has('设备列表') && !devices.length"
+                class="ws-state"
+              >
                 正在加载设备…
               </div>
               <div v-else-if="!devices.length" class="ws-state">
@@ -111,7 +114,9 @@
             <div class="ws-listcard">
               <div v-if="!workflow" class="ws-state">
                 {{
-                  loading ? '正在加载处理默认值…' : '暂时无法读取处理默认值。'
+                  pendingSections.has('处理默认值')
+                    ? '正在加载处理默认值…'
+                    : '暂时无法读取处理默认值。'
                 }}
               </div>
               <template v-else>
@@ -133,7 +138,11 @@
             </div>
             <div class="ws-listcard">
               <div v-if="!usage" class="ws-state">
-                {{ loading ? '正在加载云端用量…' : '暂时无法读取云端用量。' }}
+                {{
+                  pendingSections.has('云端用量')
+                    ? '正在加载云端用量…'
+                    : '暂时无法读取云端用量。'
+                }}
               </div>
               <template v-else>
                 <div class="ws-kv">
@@ -186,7 +195,8 @@ const workflow = ref(null)
 const usage = ref(null)
 const quota = ref(null)
 const latestUpload = ref(null)
-const loading = ref(false)
+const pendingSections = ref(new Set())
+const loading = computed(() => pendingSections.value.size > 0)
 const revoking = ref('')
 const error = ref('')
 
@@ -297,45 +307,64 @@ const aiCallLimitHint = computed(() =>
 )
 
 async function load() {
-  loading.value = true
-  error.value = ''
-  const [deviceResult, configResult, usageResult, uploadResult] =
-    await Promise.allSettled([
-      authApi.getDesktopDevices(),
-      spacesApi.getWorkflowConfig(props.spaceId),
-      spacesApi.getQuotaUsage(props.spaceId),
-      spacesApi.getUploads(props.spaceId, { page_size: 1 })
-    ])
+  if (loading.value) return
+  const spaceId = props.spaceId
   const failures = []
-  if (deviceResult.status === 'fulfilled') {
-    const data = unwrap(deviceResult.value)
-    devices.value = (Array.isArray(data) ? data : data.list || []).filter(
-      (device) => device.status !== 'revoked'
+  error.value = ''
+  pendingSections.value = new Set([
+    '设备列表',
+    '处理默认值',
+    '云端用量',
+    '最近上传'
+  ])
+
+  async function loadSection(label, fetch, apply) {
+    try {
+      apply(unwrap(await fetch()))
+    } catch {
+      if (label !== '最近上传') {
+        failures.push(label)
+        error.value = `无法读取${failures.join('、')}，请稍后重试。`
+      }
+    } finally {
+      pendingSections.value.delete(label)
+    }
+  }
+
+  await Promise.all([
+    loadSection(
+      '设备列表',
+      () => authApi.getDesktopDevices(),
+      (data) => {
+        devices.value = (Array.isArray(data) ? data : data.list || []).filter(
+          (device) => device.status !== 'revoked'
+        )
+      }
+    ),
+    loadSection(
+      '处理默认值',
+      () => spacesApi.getWorkflowConfig(spaceId),
+      (data) => {
+        workflow.value = data
+      }
+    ),
+    loadSection(
+      '云端用量',
+      () => spacesApi.getQuotaUsage(spaceId),
+      (data) => {
+        usage.value = data.usage || null
+        quota.value = data.quota || null
+      }
+    ),
+    loadSection(
+      '最近上传',
+      () => spacesApi.getUploads(spaceId, { page_size: 1 }),
+      (data) => {
+        const rows = Array.isArray(data) ? data : data.list || []
+        latestUpload.value = rows[0] || null
+      }
     )
-  } else {
-    failures.push('设备列表')
-  }
-  if (uploadResult.status === 'fulfilled') {
-    const data = unwrap(uploadResult.value)
-    const rows = Array.isArray(data) ? data : data.list || []
-    latestUpload.value = rows[0] || null
-  }
-  if (configResult.status === 'fulfilled') {
-    workflow.value = unwrap(configResult.value)
-  } else {
-    failures.push('处理默认值')
-  }
-  if (usageResult.status === 'fulfilled') {
-    const data = unwrap(usageResult.value)
-    usage.value = data.usage || null
-    quota.value = data.quota || null
-  } else {
-    failures.push('云端用量')
-  }
-  if (failures.length) {
-    error.value = `无法读取${failures.join('、')}，请稍后重试。`
-  }
-  loading.value = false
+  ])
 }
 
 async function revoke(device) {

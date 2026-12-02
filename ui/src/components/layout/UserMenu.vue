@@ -233,7 +233,7 @@ onMounted(async () => {
 
   // After OAuth setup the cached user info can still be missing the AI inbox
   // address the menu shows, so refresh once when it is absent.
-  if (userStore.user && !userStore.userInfo?.virtual_email) {
+  if (userStore.user && userStore.userInfo?.virtual_email === undefined) {
     await userStore.checkAuthStatus()
   }
 })

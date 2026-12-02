@@ -54,6 +54,8 @@
   "common": {
     "appName": "AImyChats",
     "loading": "加载中...",
+    "navigationError": "页面加载失败。",
+    "retry": "重试",
     "currentProgress": "当前进度",
     "save": "保存",
     "saving": "保存中",
@@ -703,6 +705,7 @@
     "saveSettings": "保存设置",
     "settingsSaved": "设置保存成功",
     "settingsError": "保存设置失败",
+    "loadSettingsError": "无法加载设置。",
     "scene": "场景",
     "sceneDesc": "选择AI处理对话时使用的场景模式，不同场景使用不同的处理方式和提示词模板。",
     "preferenceChangeWarning": "提示：更改此设置将影响后续对话处理时的智能总结、标签和元数据的输出语言。场景切换会影响AI的处理方式和提示词模板。新设置将在下次处理对话时生效。",

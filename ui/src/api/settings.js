@@ -1,4 +1,6 @@
-import apiClient from './index'
+import apiClient, { authSessionKey } from './index'
+
+let settingsRequest
 
 function extractSettingsList(response) {
   const payload = response?.data
@@ -18,12 +20,21 @@ export const settingsApi = {
     return response.data
   },
 
-  async getSettingsList() {
-    const response = await this.getSettings({
+  getSettingsList() {
+    const session = authSessionKey()
+    if (session && settingsRequest?.session === session) {
+      return settingsRequest.promise
+    }
+    const promise = this.getSettings({
       page_size: 100,
       ordering: 'key'
     })
-    return extractSettingsList(response)
+      .then(extractSettingsList)
+      .finally(() => {
+        if (settingsRequest?.promise === promise) settingsRequest = null
+      })
+    if (session) settingsRequest = { session, promise }
+    return promise
   },
 
   async getSetting(id) {

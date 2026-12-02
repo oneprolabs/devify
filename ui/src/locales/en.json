@@ -54,6 +54,8 @@
   "common": {
     "appName": "AImyChats",
     "loading": "Loading...",
+    "navigationError": "This page couldn't load.",
+    "retry": "Retry",
     "currentProgress": "Current progress",
     "save": "Save",
     "saving": "Saving",
@@ -693,6 +695,7 @@
     "saveSettings": "Save Settings",
     "settingsSaved": "Settings saved successfully",
     "settingsError": "Failed to save settings",
+    "loadSettingsError": "Could not load settings.",
     "scene": "Scene",
     "sceneDesc": "Select the scene mode used by AI when processing chats. Different scenes use different processing methods and prompt templates.",
     "preferenceChangeWarning": "Note: Changing this setting will affect the output language for AI summaries, tags, and metadata in future chat processing. Scene switching affects AI processing methods and prompt templates. The new setting will take effect on the next chat processed.",

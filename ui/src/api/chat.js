@@ -1,4 +1,4 @@
-import api from './index'
+import api, { getShared } from './index'
 
 export const chatApi = {
   // Get threadlines (email messages with attachments)
@@ -8,7 +8,7 @@ export const chatApi = {
 
   // Header counts over the whole list, not just the page on screen
   getThreadlineStats() {
-    return api.get('/v1/threadlines/stats')
+    return getShared('/v1/threadlines/stats')
   },
 
   // Get specific threadline by ID

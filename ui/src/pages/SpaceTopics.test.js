@@ -61,6 +61,32 @@ describe('SpaceTopics', () => {
     expect(wrapper.text()).toContain('英文版交付')
   })
 
+  it('shows the topic while related events and report history are pending', async () => {
+    let resolveEvents
+    let resolveReports
+    spacesApi.getEvents.mockReturnValue(
+      new Promise((resolve) => {
+        resolveEvents = resolve
+      })
+    )
+    spacesApi.getTopicReports.mockReturnValue(
+      new Promise((resolve) => {
+        resolveReports = resolve
+      })
+    )
+    const wrapper = render()
+    await flushPromises()
+
+    expect(wrapper.find('.ws-row-title').text()).toBe('客户交付风险')
+    expect(spacesApi.getTopicReports).toHaveBeenCalledWith(4)
+
+    resolveReports({ data: { data: [] } })
+    resolveEvents({ data: { data: { list: events } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('英文版交付')
+    wrapper.unmount()
+  })
+
   it('runs a topic and prepends the new report', async () => {
     spacesApi.runTopic.mockResolvedValue({
       data: { data: { id: 99, title: '客户交付风险', status: 'queued' } }

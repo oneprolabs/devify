@@ -29,6 +29,18 @@
           }}</span>
         </button>
       </div>
+      <div
+        v-else-if="eventsLoading && !eventsAvailable"
+        aria-busy="true"
+        role="status"
+      >
+        <span class="sr-only">正在加载事件…</span>
+        <SkeletonRows
+          :count="3"
+          aria-hidden="true"
+          class="motion-safe:animate-pulse"
+        />
+      </div>
       <p v-else class="empty">
         {{ eventsAvailable ? '暂无已知状态的未完成事件' : '事件暂不可用' }}
       </p>
@@ -80,6 +92,18 @@
           }}</span>
         </div>
       </div>
+      <div
+        v-else-if="uploadsLoading && !uploadsAvailable"
+        aria-busy="true"
+        role="status"
+      >
+        <span class="sr-only">正在加载同步记录…</span>
+        <SkeletonRows
+          :count="4"
+          aria-hidden="true"
+          class="motion-safe:animate-pulse"
+        />
+      </div>
       <p v-else class="empty">
         {{ uploadsAvailable ? '暂无同步记录' : '同步记录暂不可用' }}
       </p>
@@ -89,6 +113,7 @@
 </template>
 
 <script setup>
+import SkeletonRows from '@/components/ui/SkeletonRows.vue'
 import {
   eventSource,
   eventStatusText,
@@ -100,8 +125,10 @@ import {
 defineProps({
   events: { type: Array, required: true },
   eventsAvailable: { type: Boolean, required: true },
+  eventsLoading: Boolean,
   uploads: { type: Array, required: true },
-  uploadsAvailable: { type: Boolean, required: true }
+  uploadsAvailable: { type: Boolean, required: true },
+  uploadsLoading: Boolean
 })
 defineEmits(['events', 'open-event', 'sync'])
 </script>

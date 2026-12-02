@@ -4,7 +4,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 import AppSidebar from './AppSidebar.vue'
 import { relayApi } from '@/api/relay'
 import { resetScopedAppsCache } from '@/composables/sidebarApps'
+const { resolve, loadRouteLocation } = vi.hoisted(() => ({
+  resolve: vi.fn(),
+  loadRouteLocation: vi.fn().mockResolvedValue()
+}))
 vi.mock('vue-router', () => ({
+  useRouter: () => ({ resolve }),
+  loadRouteLocation,
   useRoute: () => ({
     path: '/spaces/42/analysis',
     name: 'SpaceAnalysis',
@@ -76,6 +82,45 @@ describe('workspace navigation', () => {
       expect(link, label).toBeTruthy()
       expect(link.find('svg').classes(), label).toContain('tree-icon')
     }
+  })
+
+  it('starts loading every sidebar destination on pointer or keyboard intent', async () => {
+    relayApi.getApps.mockResolvedValue([
+      { key: 'relay' },
+      { key: 'expense' },
+      { key: 'todos' }
+    ])
+    resolve.mockImplementation(() => ({
+      matched: [{}],
+      meta: { requiresAuth: true }
+    }))
+    const wrapper = mount(AppSidebar, { global: { stubs: { RouterLink } } })
+    await flushPromises()
+    const destinations = [
+      '/chats',
+      '/spaces/42/overview',
+      '/spaces/42/chats',
+      '/spaces/42/analysis',
+      '/spaces/42/topics',
+      '/spaces/42/analysis?tab=reports',
+      '/spaces/42/analysis?panel=ask',
+      '/spaces/42/operations',
+      '/spaces/42/settings',
+      '/spaces/42/apps',
+      '/apps/relay',
+      '/apps/expense',
+      '/todos',
+      '/settings',
+      '/billing'
+    ]
+    for (const [index, path] of destinations.entries()) {
+      await wrapper
+        .get(`a[href="${path}"]`)
+        .trigger(index % 2 ? 'focusin' : 'pointerover')
+      expect(resolve).toHaveBeenLastCalledWith(path)
+      expect(loadRouteLocation).toHaveBeenCalledTimes(index + 1)
+    }
+    wrapper.unmount()
   })
 
   it('keeps the app center cached and collapsed across navigation remounts', async () => {

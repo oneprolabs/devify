@@ -1,4 +1,4 @@
-import api from './index'
+import api, { getShared } from './index'
 
 export const todosApi = {
   // Get TODO list with filtering, pagination, search, ordering
@@ -35,7 +35,7 @@ export const todosApi = {
 
   // Get TODO statistics
   getTodoStats() {
-    return api.get('/v1/todos/stats')
+    return getShared('/v1/todos/stats')
   }
 }
 

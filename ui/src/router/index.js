@@ -1,5 +1,12 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import {
+  createRouter,
+  createWebHistory,
+  isNavigationFailure,
+  NavigationFailureType
+} from 'vue-router'
+import { ref } from 'vue'
 import { useUserStore } from '@/store/user'
+import { safeReturnPath } from '@/utils/authRedirect'
 import { adminRoutes } from '@/admin'
 
 const routes = [
@@ -84,7 +91,10 @@ const routes = [
     path: '/spaces/:spaceId/overview',
     name: 'SpaceOverview',
     component: () => import('@/pages/PersonalOverview.vue'),
-    props: true,
+    props: (route) => ({
+      spaceId: route.params.spaceId,
+      workspaceSpace: route.meta.workspaceSpace
+    }),
     meta: { requiresAuth: true }
   },
   {
@@ -228,41 +238,71 @@ const router = createRouter({
   routes
 })
 
-// Navigation guards
-router.beforeEach(async (to, from, next) => {
-  const userStore = useUserStore()
+export const navigationLoading = ref(false)
+export const failedNavigation = ref(null)
+let pendingRoute
+let loadingTimer
 
-  if (to.meta.requiresAdmin) {
-    if (!userStore.isAuthenticated) {
-      const isValid = await userStore.checkAuth()
-      if (!isValid) {
-        next({ path: '/login', query: { next: to.fullPath } })
-        return
+router.beforeEach((to) => {
+  failedNavigation.value = null
+  pendingRoute = to
+  clearTimeout(loadingTimer)
+  loadingTimer = setTimeout(() => {
+    navigationLoading.value = true
+  }, 200)
+})
+
+function finishNavigation(to) {
+  if (pendingRoute !== to) return false
+  clearTimeout(loadingTimer)
+  navigationLoading.value = false
+  pendingRoute = null
+  return true
+}
+
+router.afterEach((to, _from, failure) => {
+  if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+    if (pendingRoute) finishNavigation(pendingRoute)
+    failedNavigation.value = null
+  } else {
+    finishNavigation(to)
+  }
+})
+router.onError((error, to) => {
+  if (finishNavigation(to)) {
+    failedNavigation.value = to.fullPath
+    console.error('Navigation failed:', error?.message)
+  }
+})
+
+router.beforeEach(async (to) => {
+  const userStore = useUserStore()
+  const protectedRoute = to.meta.requiresAuth || to.meta.requiresAdmin
+  const guestRoute =
+    to.meta.requiresGuest && !(to.path === '/login' && to.query.forgot === '1')
+  const signIn = guestRoute && to.path === '/login'
+
+  if (!userStore.isAuthenticated && (protectedRoute || signIn)) {
+    try {
+      await userStore.checkAuth()
+    } catch {
+      if (pendingRoute !== to) return false
+      if (protectedRoute) {
+        failedNavigation.value = to.fullPath
+        return false
       }
     }
-    if (!userStore.isAdmin) {
-      next('/dashboard')
-      return
-    }
-    next()
-    return
+    if (pendingRoute !== to) return false
   }
 
-  // If route requires authentication
-  if (to.meta.requiresAuth) {
-    // If not currently authenticated, try to check auth from token
-    if (!userStore.isAuthenticated) {
-      const isValid = await userStore.checkAuth()
-      if (!isValid) {
-        next({ path: '/login', query: { next: to.fullPath } })
-        return
-      }
-    }
-    next()
-  } else if (to.meta.requiresGuest && userStore.isAuthenticated && !(to.path === '/login' && to.query.forgot === '1')) {
-    next('/workspace')
-  } else {
-    next()
+  if (protectedRoute && !userStore.isAuthenticated) {
+    return { path: '/login', query: { next: to.fullPath } }
+  }
+  if (to.meta.requiresAdmin && !userStore.isAdmin) return '/dashboard'
+  if (guestRoute && userStore.isAuthenticated) {
+    const next = signIn && safeReturnPath(to.query.next)
+    if (next && router.resolve(next).meta.requiresAuth) return next
+    return '/workspace'
   }
 })
 

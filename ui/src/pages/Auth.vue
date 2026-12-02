@@ -536,6 +536,7 @@ import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@/store/user'
 import { sendRegistrationEmail, resetPassword } from '@/api/auth'
 import apiConfig from '@/config/api'
+import { safeReturnPath } from '@/utils/authRedirect'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher.vue'
@@ -603,20 +604,18 @@ const errorMessage = ref('')
 const emailSent = ref(false)
 
 const showForgotPassword = ref(route.query.forgot === '1')
-watch(() => route.query.forgot, (value) => {
-  if (value === '1') showForgotPassword.value = true
-})
+watch(
+  () => route.query.forgot,
+  (value) => {
+    if (value === '1') showForgotPassword.value = true
+  }
+)
 const resetEmail = ref('')
 const resetLoading = ref(false)
 const resetErrorMessage = ref('')
 const resetEmailSent = ref(false)
 
-const loginNextPath = computed(() => {
-  const next = route.query.next
-  if (typeof next !== 'string' || !next.startsWith('/')) return ''
-  if (next.startsWith('//') || next.startsWith('/\\')) return ''
-  return next
-})
+const loginNextPath = computed(() => safeReturnPath(route.query.next))
 
 const googleOAuthUrl = computed(() => {
   // Use centralized API configuration

@@ -40,8 +40,8 @@ export default {
   apiBaseUrl: getApiBaseUrl(),
   oauthBaseUrl: getOAuthBaseUrl(),
 
-  // OAuth endpoints
   endpoints: {
+    desktopDownload: `${getApiBaseUrl()}/v1/desktop-download/macos-arm64/`,
     // `next` is the in-app path to return to after the provider round trip
     // (e.g. the desktop client's /auth/desktop/authorize?... link). The
     // backend callback turns it into JWT tokens before handing the path back.

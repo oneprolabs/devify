@@ -6,6 +6,7 @@ from accounts.views import OAuthCallbackRedirectView
 from billing.views import EntitlementsAPIView
 
 from .swagger import redoc_view, schema_view, swagger_view
+from .views import desktop_download, desktop_download_redirect
 
 # Define project URL routing configuration
 urlpatterns = [
@@ -60,6 +61,16 @@ urlpatterns = [
     path("api/v1/", include("relay.urls")),
     path("api/v1/", include("expense.urls")),
     path("api/v1/", include("feedback.urls")),
+    path(
+        "api/v1/desktop-download/",
+        desktop_download,
+        name="desktop-download",
+    ),
+    path(
+        "api/v1/desktop-download/macos-arm64/",
+        desktop_download_redirect,
+        name="desktop-download-redirect",
+    ),
     # Subscription entitlements of the signed-in account (desktop client)
     path(
         "api/v1/me/entitlements",

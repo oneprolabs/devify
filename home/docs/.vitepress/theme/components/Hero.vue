@@ -44,7 +44,7 @@
           </a>
         </div>
 
-        <a :href="desktopBetaUrl" class="cta-download">
+        <a :href="desktopBeta?.download_url || releasesUrl" class="cta-download">
           <svg
             class="download-icon"
             width="36"
@@ -64,7 +64,9 @@
               {{ isChinese ? '下载桌面客户端' : 'Download desktop app' }}
             </span>
             <span class="download-platform">
-              macOS · {{ isChinese ? 'Apple 芯片' : 'Apple silicon' }} · v{{ desktopBetaVersion }}
+              macOS · {{ isChinese ? 'Apple 芯片' : 'Apple silicon' }}<template
+                v-if="desktopBeta"
+              > · v{{ desktopBeta.version }}</template>
             </span>
           </span>
           <span class="download-beta">{{ isChinese ? '内测版' : 'Beta' }}</span>
@@ -88,14 +90,26 @@
 
 <script setup>
 import { useData } from 'vitepress'
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Carousel from './Carousel.vue'
 
 const { lang } = useData()
 const isChinese = computed(() => lang.value.startsWith('zh'))
-const desktopBetaVersion = '0.1.37'
-const releaseUrl = 'https://github.com/oneprolabs/devify-desktop-releases/releases/download'
-const desktopBetaUrl = `${releaseUrl}/v${desktopBetaVersion}/AIMyChats_${desktopBetaVersion}_aarch64.dmg`
+const releasesUrl = 'https://github.com/oneprolabs/devify-desktop-releases/releases'
+const desktopBeta = ref(null)
+
+onMounted(async () => {
+  try {
+    const response = await fetch('https://app.aimychats.com/api/v1/desktop-download/', {
+      credentials: 'omit'
+    })
+    if (!response.ok) return
+    const release = await response.json()
+    if (release.version && release.download_url) desktopBeta.value = release
+  } catch {
+    // Keep the releases link when the download metadata is unavailable.
+  }
+})
 
 const props = defineProps({
   badge: { type: String, default: '' },

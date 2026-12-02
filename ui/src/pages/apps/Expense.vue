@@ -260,7 +260,8 @@ async function loadConfig() {
   error.value = ''
   try {
     config.value = await expenseApi.getConfig()
-    await Promise.all([loadRuns(), loadTrips()])
+    void loadRuns()
+    void loadTrips()
   } catch (err) {
     error.value = readError(err, 'expense.loadFailed')
   } finally {

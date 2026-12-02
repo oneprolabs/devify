@@ -49,8 +49,16 @@
               <span>在桌面客户端完成第一次上传后，记录会出现在这里。</span>
             </div>
             <div v-else-if="!visibleUploads.length" class="ws-state">
-              <strong>这台设备还没有上传记录</strong>
-              <span>切换到「全部设备」查看其他设备的同步。</span>
+              <strong>{{
+                hasMore
+                  ? '已加载的记录中没有这台设备的上传'
+                  : '这台设备还没有上传记录'
+              }}</strong>
+              <span>{{
+                hasMore
+                  ? '可继续加载更早的记录。'
+                  : '切换到「全部设备」查看其他设备的同步。'
+              }}</span>
             </div>
 
             <template v-for="upload in visibleUploads" :key="upload.id">
@@ -186,6 +194,7 @@ const visibleUploads = computed(() => {
   )
 })
 
+const UPLOAD_PAGE_SIZE = 25
 const hasMore = computed(() => Boolean(pagination.value?.next))
 
 async function load({ append = false } = {}) {
@@ -195,7 +204,7 @@ async function load({ append = false } = {}) {
   const nextPage = append ? page.value + 1 : 1
   try {
     const response = await spacesApi.getUploads(props.spaceId, {
-      page_size: 100,
+      page_size: UPLOAD_PAGE_SIZE,
       page: nextPage
     })
     const data = unwrap(response)
@@ -233,7 +242,10 @@ async function refreshUploads() {
   try {
     const results = await Promise.all(
       Array.from({ length: pages }, (_, index) =>
-        spacesApi.getUploads(spaceId, { page_size: 100, page: index + 1 })
+        spacesApi.getUploads(spaceId, {
+          page_size: UPLOAD_PAGE_SIZE,
+          page: index + 1
+        })
       )
     )
     if (disposed || props.spaceId !== spaceId || page.value !== pages) return
@@ -289,7 +301,8 @@ const modeText = (upload) =>
 
 const contentText = (upload) => {
   if (['created', 'uploading'].includes(upload.status)) return '等待上传'
-  if (upload.status === 'processing') return upload.worker_started_at ? '解析统计中' : '等待解析'
+  if (upload.status === 'processing')
+    return upload.worker_started_at ? '解析统计中' : '等待解析'
   if (upload.status === 'failed') return '未完成'
   const conversations = Number(upload.conversation_count || 0)
   const messages = Number(upload.message_count || 0)
@@ -316,7 +329,10 @@ const statusInfo = (upload) => {
       Number.isFinite(lastUpdate) &&
       Date.now() - lastUpdate > 15 * 60 * 1000
     ) {
-      return { text: upload.worker_started_at ? '解析耗时较长' : '等待解析较长', cls: 'warn' }
+      return {
+        text: upload.worker_started_at ? '解析耗时较长' : '等待解析较长',
+        cls: 'warn'
+      }
     }
     return { text: upload.worker_started_at ? '解析中' : '等待解析', cls: 'ac' }
   }
@@ -379,7 +395,10 @@ const stagesFor = (upload) => {
   const analysisDone = ['ready', 'partial'].includes(analysis.state)
   const analysisRunning = Boolean(analysis.running)
   const analysisFailed = Boolean(analysis.failed)
-  const queueTime = durationBetween(upload.parse_started_at, upload.worker_started_at)
+  const queueTime = durationBetween(
+    upload.parse_started_at,
+    upload.worker_started_at
+  )
   return [
     {
       icon: clientUpload ? (hasArchive ? '✓' : '…') : '—',
@@ -413,7 +432,9 @@ const stagesFor = (upload) => {
         ? `会话 → 消息，归 ${messages} 条${duplicates ? ` · ${duplicates} 条重复` : ''}${queueTime === null ? '' : ` · 等待 ${formatDuration(queueTime)}`}`
         : failed
           ? '解析未完成'
-          : upload.worker_started_at ? '正在解析聊天记录' : '已上传，等待后台处理',
+          : upload.worker_started_at
+            ? '正在解析聊天记录'
+            : '已上传，等待后台处理',
       time: formatDuration(
         durationBetween(upload.worker_started_at, upload.completed_at)
       )
@@ -430,37 +451,51 @@ const stagesFor = (upload) => {
       time: ''
     },
     {
-      icon: analysis.partial ? '!' : analysisDone ? '✓' : analysisFailed ? '!' : '…',
-      tone: analysis.partial ? 'warn' : analysisDone ? 'ok' : analysisFailed ? 'bad' : 'ac',
+      icon: analysis.partial
+        ? '!'
+        : analysisDone
+          ? '✓'
+          : analysisFailed
+            ? '!'
+            : '…',
+      tone: analysis.partial
+        ? 'warn'
+        : analysisDone
+          ? 'ok'
+          : analysisFailed
+            ? 'bad'
+            : 'ac',
       label: '事件识别',
       detail: analysis.partial
         ? `分析不完整 · 当前 ${eventCount} 个事件`
         : analysisDone
-        ? `识别出 ${eventCount} 个事件`
+          ? `识别出 ${eventCount} 个事件`
           : analysisRunning
-          ? '正在识别事件'
-          : analysis.queued
-            ? '已排队，等待分析开始'
-          : analysisFailed
-            ? '事件识别失败'
-            : completed
-              ? '已入库，等待分析'
-              : cancelled
-                ? '任务已取消，没有进入分析'
-                : '等待解析完成',
+            ? '正在识别事件'
+            : analysis.queued
+              ? '已排队，等待分析开始'
+              : analysisFailed
+                ? '事件识别失败'
+                : completed
+                  ? '已入库，等待分析'
+                  : cancelled
+                    ? '任务已取消，没有进入分析'
+                    : '等待解析完成',
       time: analysisDone ? formatDuration(analysis.duration_seconds) : ''
     },
     {
       icon: analysis.partial ? '!' : analysisDone ? '✓' : '…',
       tone: analysis.partial ? 'warn' : analysisDone ? 'ok' : 'ac',
       label: '关联分析',
-      detail: analysis.partial ? '分析不完整，请检查任务结果' : analysisDone
-        ? eventCount
-          ? `已与已有事件合并，共 ${eventCount} 个事件`
-          : '没有新事件需要关联'
-        : analysisRunning
-          ? '与历史事件比对中'
-          : '等待事件识别',
+      detail: analysis.partial
+        ? '分析不完整，请检查任务结果'
+        : analysisDone
+          ? eventCount
+            ? `已与已有事件合并，共 ${eventCount} 个事件`
+            : '没有新事件需要关联'
+          : analysisRunning
+            ? '与历史事件比对中'
+            : '等待事件识别',
       time: ''
     }
   ]

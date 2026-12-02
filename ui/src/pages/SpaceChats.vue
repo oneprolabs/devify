@@ -100,7 +100,11 @@
           </div>
 
           <div class="rail-body">
-            <div v-if="loading" class="rail-hint" aria-busy="true">
+            <div
+              v-if="loading && !filteredConversations.length"
+              class="rail-hint"
+              aria-busy="true"
+            >
               正在加载会话…
             </div>
             <div
@@ -903,7 +907,14 @@ const selectConversation = async (conversation, view = 'raw') => {
   await loadConversationView(conversation)
 }
 
+let messageRequestId = 0
 const loadMessages = async (conversation) => {
+  const requestId = ++messageRequestId
+  const spaceId = props.spaceId
+  const isCurrent = () =>
+    requestId === messageRequestId &&
+    spaceId === props.spaceId &&
+    conversation.id === selectedConversation.value?.id
   messagesLoading.value = true
   error.value = ''
   expandedMessageId.value = null
@@ -915,13 +926,15 @@ const loadMessages = async (conversation) => {
     if (focusId) params.focus_message_id = focusId
     else params.page = 'last'
     const data = unwrap(
-      await spacesApi.getMessages(props.spaceId, conversation.id, params)
+      await spacesApi.getMessages(spaceId, conversation.id, params)
     )
+    if (!isCurrent()) return
     messages.value = data.list || []
     messagesPage.value = data.pagination?.page || 1
     hasEarlier.value = Boolean(data.pagination?.previous)
     messagesLoading.value = false
     await nextTick()
+    if (!isCurrent()) return
     const target = focusId
       ? messages.value.find((item) => String(item.id) === String(focusId))
       : null
@@ -934,10 +947,12 @@ const loadMessages = async (conversation) => {
       scrollPane.value.scrollTop = scrollPane.value.scrollHeight
     }
   } catch (requestError) {
-    error.value =
-      requestError.response?.data?.detail || '消息加载失败，请稍后重试。'
+    if (isCurrent()) {
+      error.value =
+        requestError.response?.data?.detail || '消息加载失败，请稍后重试。'
+    }
   } finally {
-    messagesLoading.value = false
+    if (isCurrent()) messagesLoading.value = false
   }
 }
 

@@ -1,4 +1,4 @@
-import api from './index'
+import api, { getShared } from './index'
 
 export const spacesApi = {
   createSpace(data) {
@@ -13,7 +13,7 @@ export const spacesApi = {
     return api.get('/v1/admin/spaces/ownerless')
   },
   getSpaces() {
-    return api.get('/v1/spaces')
+    return getShared('/v1/spaces')
   },
 
   // Team email sources are API-only in the first release. Keep these

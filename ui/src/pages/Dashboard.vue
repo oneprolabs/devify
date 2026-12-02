@@ -915,12 +915,12 @@ watch([isWide, openId], () => {
   }
 })
 
-onMounted(async () => {
+onMounted(() => {
   isActive = true
   WIDE.addEventListener('change', syncWide)
   document.addEventListener('keydown', handleDrawerKeys)
-  if (!userStore.userInfo?.virtual_email) {
-    await userStore.checkAuthStatus()
+  if (userStore.userInfo?.virtual_email === undefined) {
+    void userStore.checkAuthStatus()
   }
   refreshData()
 })

@@ -1,4 +1,4 @@
-import apiClient from './index'
+import apiClient, { getShared } from './index'
 
 function extractData(response) {
   const payload = response?.data
@@ -10,7 +10,7 @@ function extractData(response) {
 
 export const expenseApi = {
   getStats() {
-    return apiClient.get('/v1/apps/expense/stats').then(extractData)
+    return getShared('/v1/apps/expense/stats').then(extractData)
   },
 
   getConfig() {

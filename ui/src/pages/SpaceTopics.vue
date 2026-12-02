@@ -82,7 +82,7 @@
               <button
                 type="button"
                 class="ws-btn"
-                :disabled="running"
+                :disabled="running || reportsLoading"
                 @click="runSelected"
               >
                 {{ running ? '生成中…' : '立即生成报告' }}
@@ -186,7 +186,13 @@
                   <span class="spacer"></span>
                   <span class="aside">未完成 {{ openMatchingCount }}</span>
                 </div>
-                <div v-if="!matchingEvents.length" class="ws-note">
+                <div v-if="eventsLoading" class="ws-note" role="status">
+                  正在加载匹配的事件…
+                </div>
+                <div v-else-if="eventsError" class="ws-note" role="alert">
+                  {{ eventsError }}
+                </div>
+                <div v-else-if="!matchingEvents.length" class="ws-note">
                   暂无匹配事件。主题的范围由筛选条件和关键词决定。
                 </div>
                 <div v-else class="ws-listcard">
@@ -216,7 +222,10 @@
                   历次执行
                   <span class="n">{{ reports.length }}</span>
                 </div>
-                <div v-if="!reports.length" class="ws-note">
+                <div v-if="reportsLoading" class="ws-note" role="status">
+                  正在加载执行记录…
+                </div>
+                <div v-else-if="!reports.length" class="ws-note">
                   还没有执行记录。点击上方「立即生成报告」可以生成一次。
                 </div>
                 <div v-else class="ws-listcard">
@@ -265,6 +274,11 @@ const events = ref([])
 const reports = ref([])
 const selected = ref(null)
 const loading = ref(false)
+const eventsLoading = ref(false)
+const eventsError = ref('')
+const reportsLoading = ref(false)
+let loadVersion = 0
+let reportVersion = 0
 const saving = ref(false)
 const running = ref(false)
 const showCreate = ref(false)
@@ -358,41 +372,61 @@ const reportMeta = (report) =>
     .filter(Boolean)
     .join(' · ')
 
-async function load() {
-  loading.value = true
-  error.value = ''
+async function loadEvents(spaceId, version) {
+  eventsLoading.value = true
+  eventsError.value = ''
   try {
-    const [topicResponse, eventResponse] = await Promise.all([
-      spacesApi.getTopics(props.spaceId),
-      spacesApi.getEvents(props.spaceId, { page_size: 100 })
-    ])
-    const topicData = unwrap(topicResponse)
-    topics.value = Array.isArray(topicData) ? topicData : []
-    events.value = list(eventResponse)
-    if (topics.value.length)
-      await selectTopic(
-        selected.value
-          ? topics.value.find((item) => item.id === selected.value.id) ||
-              topics.value[0]
-          : topics.value[0]
-      )
-    else selected.value = null
+    const response = await spacesApi.getEvents(spaceId, { page_size: 100 })
+    if (version === loadVersion) events.value = list(response)
   } catch (requestError) {
-    error.value = requestError.response?.data?.detail || '无法加载主题订阅。'
+    if (version === loadVersion) {
+      eventsError.value =
+        requestError.response?.data?.detail || '无法加载匹配的事件。'
+    }
   } finally {
-    loading.value = false
+    if (version === loadVersion) eventsLoading.value = false
   }
 }
+
+async function load(preferredTopicId = selected.value?.id) {
+  const version = ++loadVersion
+  const spaceId = props.spaceId
+  loading.value = true
+  error.value = ''
+  void loadEvents(spaceId, version)
+  try {
+    const topicData = unwrap(await spacesApi.getTopics(spaceId))
+    if (version !== loadVersion) return
+    topics.value = Array.isArray(topicData) ? topicData : []
+    const topic =
+      topics.value.find((item) => item.id === preferredTopicId) ||
+      topics.value[0]
+    if (topic) void selectTopic(topic)
+    else selected.value = null
+  } catch (requestError) {
+    if (version === loadVersion)
+      error.value = requestError.response?.data?.detail || '无法加载主题订阅。'
+  } finally {
+    if (version === loadVersion) loading.value = false
+  }
+}
+
 async function selectTopic(topic) {
   if (!topic) return
+  const version = ++reportVersion
   selected.value = topic
   showCreate.value = false
   mobileDetail.value = true
+  reports.value = []
+  reportsLoading.value = true
   try {
     const data = unwrap(await spacesApi.getTopicReports(topic.id))
-    reports.value = Array.isArray(data) ? data : []
+    if (version === reportVersion)
+      reports.value = Array.isArray(data) ? data : []
   } catch {
-    reports.value = []
+    if (version === reportVersion) reports.value = []
+  } finally {
+    if (version === reportVersion) reportsLoading.value = false
   }
 }
 function toggleCreate() {
@@ -419,11 +453,7 @@ async function createTopic() {
     if (form.time_local) payload.time_local = form.time_local
     const response = await spacesApi.createTopic(props.spaceId, payload)
     showCreate.value = false
-    const created = unwrap(response)
-    await load()
-    const topic =
-      created?.id && topics.value.find((item) => item.id === created.id)
-    if (topic) await selectTopic(topic)
+    await load(unwrap(response)?.id)
   } catch (requestError) {
     error.value = requestError.response?.data?.detail || '主题保存失败。'
   } finally {
@@ -431,12 +461,13 @@ async function createTopic() {
   }
 }
 async function runSelected() {
-  if (!selected.value) return
+  if (!selected.value || reportsLoading.value) return
+  const topicId = selected.value.id
   running.value = true
   error.value = ''
   try {
-    const data = unwrap(await spacesApi.runTopic(selected.value.id))
-    reports.value = [data, ...reports.value]
+    const data = unwrap(await spacesApi.runTopic(topicId))
+    if (selected.value?.id === topicId) reports.value = [data, ...reports.value]
   } catch (requestError) {
     error.value = requestError.response?.data?.detail || '报告生成失败。'
   } finally {

@@ -1,6 +1,8 @@
 <template>
   <aside
     class="flex w-[233px] flex-shrink-0 flex-col border-r border-line bg-app-sub py-[18px]"
+    @pointerover="preloadDestination"
+    @focusin="preloadDestination"
   >
     <router-link to="/chats" class="flex items-center gap-2.5 px-5 pb-5">
       <img
@@ -240,7 +242,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { loadRouteLocation, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import UserMenu from './UserMenu.vue'
 import { useAccountSummary } from '@/composables/useAccountSummary'
@@ -265,6 +267,23 @@ import {
 
 const { t } = useI18n()
 const route = useRoute()
+const router = useRouter()
+const preloadingRoutes = new WeakSet()
+
+function preloadDestination(event) {
+  const link = event.target.closest?.('a[href]')
+  const href = link?.getAttribute('href')
+  if (!href?.startsWith('/') || link.origin !== window.location.origin) return
+  const destination = router.resolve(href)
+  const record = destination.matched.at(-1)
+  if (!record || !destination.meta.requiresAuth || preloadingRoutes.has(record))
+    return
+
+  preloadingRoutes.add(record)
+  void loadRouteLocation(destination).catch(() => {
+    preloadingRoutes.delete(record)
+  })
+}
 
 const {
   planName,

@@ -98,6 +98,8 @@
             </div>
           </section>
 
+          <AgentIntegrationSection :key="spaceId" :space-id="spaceId" />
+
           <section class="ws-sect">
             <div class="sh">
               <h2>
@@ -170,6 +172,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import AgentIntegrationSection from '@/components/settings/AgentIntegrationSection.vue'
 import { authApi } from '@/api/auth'
 import { spacesApi } from '@/api/spaces'
 import apiConfig from '@/config/api'

@@ -28,8 +28,11 @@ the missing capability before redeeming the code.
    of replies, logs, URLs, publicly tracked files and the Skill.
 4. Reload the connection if needed. Call `list_spaces` to confirm the
    authorized space, then make one narrow authorized read. Report success
-   only after both calls succeed. If the code expired or was already used
-   and the connection cannot be verified, ask for a fresh prompt.
+   only after both calls succeed. Reply with a brief confirmation that
+   `aimychats-cloud` is installed and connected. Keep verification details,
+   sample results, page size, and the internal MCP configuration key out of
+   the reply. If the code expired or was already used and the connection
+   cannot be verified, ask for a fresh prompt.
 
 ## Client configuration
 

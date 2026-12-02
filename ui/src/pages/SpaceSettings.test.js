@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import SpaceSettings from './SpaceSettings.vue'
+import AgentIntegrationSection from '@/components/settings/AgentIntegrationSection.vue'
 import { authApi } from '@/api/auth'
 import { spacesApi } from '@/api/spaces'
 
@@ -32,7 +33,11 @@ const device = {
   created_at: '2026-09-12T09:00:00Z'
 }
 
-const mountPage = () => mount(SpaceSettings, { props: { spaceId: 3 } })
+const mountPage = () =>
+  mount(SpaceSettings, {
+    props: { spaceId: 3 },
+    global: { stubs: { AgentIntegrationSection: true } }
+  })
 
 describe('SpaceSettings', () => {
   beforeEach(() => {
@@ -103,6 +108,19 @@ describe('SpaceSettings', () => {
       `${window.location.origin}/api/v1/desktop-download/macos-arm64/`
     )
     expect(download.attributes('target')).toBe('_blank')
+  })
+
+  it('places the integration directly below the bound devices', () => {
+    const wrapper = mountPage()
+    const integration = wrapper.getComponent(AgentIntegrationSection)
+    expect(integration.props('spaceId')).toBe(3)
+    expect(integration.element.previousElementSibling.textContent).toContain(
+      '已绑定设备'
+    )
+    expect(integration.element.nextElementSibling.textContent).toContain(
+      '采集与分析'
+    )
+    wrapper.unmount()
   })
 
   it('refreshes device presence while the settings page remains open', async () => {

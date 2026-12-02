@@ -115,7 +115,12 @@ def list_todos(
     page: Page = 1,
     page_size: PageSize = 25,
 ) -> dict:
-    """List my to-dos by last activity (inclusive start, exclusive end)."""
+    """List only chat-derived to-dos assigned to the current user.
+
+    Defaults to unfinished. Filters use last activity (inclusive start,
+    exclusive end). Email to-dos are not supported by this MCP server.
+    Use this tool by default for to-do requests without a specified source.
+    """
     space, token = require_space(space_id, "todos:read")
     events = with_viewer_relevance(
         Event.objects.filter(space=space), token.grant.user_id

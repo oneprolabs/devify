@@ -73,6 +73,18 @@ def test_workbuddy_package_uses_served_origin_and_secret_placeholder(settings):
     ).status_code == 404
 
 
+def test_downloaded_skill_defaults_to_chat_todos(settings):
+    settings.DEVIFY_MCP_ORIGIN = "http://127.0.0.1:18080"
+    client = APIClient(HTTP_HOST="127.0.0.1:18080")
+    response = client.get(
+        "/api/v1/agent-access/skills/aimychats-cloud/SKILL.md"
+    )
+    assert response.status_code == 200
+    text = response.content.decode("utf-8")
+    assert "「查待办事件」, directly query chat" in text
+    assert "当前云端 Skill 不支持查询邮件待办" in text
+
+
 @pytest.mark.parametrize("revision", ["", "../main", "a" * 40])
 @pytest.mark.parametrize(
     ("route", "filename"),
@@ -98,6 +110,8 @@ def test_local_setup_guide_uses_native_mcp(settings):
     response = client.get(path)
     assert response.status_code == 200
     assert b"Streamable HTTP" in response.content
+    assert b"brief confirmation" in response.content
+    assert b"sample results, page size" in response.content
     assert b"[mcp_servers.aimychats-cloud-direct]" in response.content
     assert b"[mcp_servers.aimychats-cloud]" not in response.content
     assert b"install.py" not in response.content

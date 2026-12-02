@@ -27,7 +27,7 @@
         </div>
 
         <div
-          v-if="loadingSettings && activeSettingsTab !== 'agent'"
+          v-if="loadingSettings"
           class="border-b border-line bg-app-sub px-4 py-2 text-sm text-ink-2 md:px-7"
         >
           {{ t('settings.loadingSettings') }}
@@ -303,7 +303,6 @@
             </div>
           </div>
 
-          <AgentIntegrationSection v-else-if="activeSettingsTab === 'agent'" />
           <div v-else-if="activeSettingsTab === 'email'" class="space-y-6">
             <form class="space-y-5" @submit.prevent="saveEmailConfig">
               <MailboxSection :virtual-email="autoAssignedEmail" />
@@ -474,7 +473,6 @@ import SettingsNav from '@/components/settings/SettingsNav.vue'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import MailboxSection from '@/components/settings/MailboxSection.vue'
-import AgentIntegrationSection from '@/components/settings/AgentIntegrationSection.vue'
 import SceneSelector from '@/components/ui/SceneSelector.vue'
 import { getTimezoneLabel } from '@/utils/timezones'
 
@@ -530,11 +528,6 @@ const settingsTabs = computed(() => [
     value: 'email',
     label: t('settings.emailConfigTitle'),
     description: t('settings.emailConfigDesc')
-  },
-  {
-    value: 'agent',
-    label: t('agentAccess.title'),
-    description: t('agentAccess.tabDescription')
   }
 ])
 

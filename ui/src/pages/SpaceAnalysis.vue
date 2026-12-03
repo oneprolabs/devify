@@ -3,6 +3,9 @@
     <div class="analysis-page">
       <div v-if="error || spaceError" class="ws-alert" role="alert">
         {{ error || spaceError }}
+        <button v-if="error" type="button" class="ws-btn" @click="loadActive">
+          重试
+        </button>
       </div>
 
       <div class="analysis-body">
@@ -17,8 +20,12 @@
             v-else-if="activeTab === 'events'"
             :space-id="spaceId"
             :events="items.events"
+            :remote-filters="true"
+            :filtered-total="eventTotal"
+            @filter-change="setEventFilter"
             :selected="selected"
             :loading="loading"
+            :list-failed="listFailed"
             :detail-loading="detailLoading"
             :has-more="eventsHaveMore"
             :loading-more="eventsLoadingMore"
@@ -109,9 +116,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { usePageRequests } from '@/composables/usePageRequests'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AskWorkspace from '@/components/spaces/AskWorkspace.vue'
 import EvidenceDrawer from '@/components/spaces/EvidenceDrawer.vue'
@@ -133,10 +141,31 @@ const activeTab = ref('events')
 const items = ref({ notes: [], events: [], reports: [] })
 const selected = ref(null)
 const eventsHaveMore = ref(false)
+const eventTotal = ref(null)
+const eventFilter = ref({})
+const requests = usePageRequests()
+const EVENT_PAGE_SIZE = 25
+let eventPage = 1
+let loadedSpace
+let filterTimer
+onScopeDispose(() => clearTimeout(filterTimer))
+
+function setEventFilter(filter) {
+  eventFilter.value = filter
+  clearTimeout(filterTimer)
+  requests.cancel('list')
+  requests.cancel('more')
+  requests.cancel('detail')
+  detailLoading.value = false
+  loading.value = true
+  filterTimer = setTimeout(() => loadActive({ useRouteSelection: false }), 250)
+}
+
 const eventsLoadingMore = ref(false)
 const loading = ref(false)
 const detailLoading = ref(false)
 const error = ref('')
+const listFailed = ref(false)
 const formOpen = ref(false)
 const formSubmitting = ref(false)
 const formMode = ref('create')
@@ -168,83 +197,127 @@ function tabFromRoute() {
 
 let listRequestId = 0
 let detailRequestId = 0
-const loadActive = async () => {
+const loadActive = async ({ useRouteSelection = true } = {}) => {
+  clearTimeout(filterTimer)
   const requestId = ++listRequestId
   ++detailRequestId
+  requests.cancel('more')
+  requests.cancel('detail')
+  const signal = requests.start('list')
   const tab = activeTab.value
   const spaceId = props.spaceId
-  selected.value = null
-  detailLoading.value = false
-  loading.value = true
+  if (loadedSpace !== spaceId) {
+    items.value = { notes: [], events: [], reports: [] }
+    selected.value = null
+    loadedSpace = spaceId
+  }
+  const previous = selected.value
   error.value = ''
+  listFailed.value = false
+  const requestedId =
+    useRouteSelection &&
+    (tab === 'events'
+      ? route.query.event
+      : tab === 'notes'
+        ? route.query.note
+        : route.query.report)
+  const pinned = tab === 'events' && /^\d+$/.test(String(requestedId || ''))
+  if (pinned) void selectItem({ id: requestedId })
+  else if (!useRouteSelection) selected.value = null
+  detailLoading.value = pinned
+  loading.value = true
+  eventsLoadingMore.value = false
   try {
     const response =
       tab === 'notes'
-        ? await spacesApi.getNotes(spaceId, { page_size: 100 })
+        ? await spacesApi.getNotes(spaceId, { page_size: 100 }, signal)
         : tab === 'events'
-          ? await spacesApi.getEvents(spaceId, { page_size: 100 })
-          : await spacesApi.getReports(spaceId, { page_size: 100 })
-    if (requestId !== listRequestId) return
+          ? await spacesApi.getEvents(
+              spaceId,
+              { ...eventFilter.value, page_size: EVENT_PAGE_SIZE },
+              signal
+            )
+          : await spacesApi.getReports(spaceId, { page_size: 100 }, signal)
+    if (signal.aborted || requestId !== listRequestId) return
     items.value[tab] = listData(response)
-    if (tab === 'events')
-      eventsHaveMore.value = !!(response.data.data || response.data).pagination
-        ?.next
-    const requestedId =
-      tab === 'events'
-        ? route.query.event
-        : tab === 'notes'
-          ? route.query.note
-          : route.query.report
-    const requested = requestedId
-      ? items.value[tab].find((item) => String(item.id) === String(requestedId))
-      : null
-    if (requested) selectItem(requested)
-    else if (items.value[tab].length) selectItem(items.value[tab][0])
+    if (tab === 'events') {
+      const pagination = (response.data.data || response.data).pagination
+      eventPage = pagination?.page || 1
+      eventTotal.value = pagination?.total ?? items.value.events.length
+      eventsHaveMore.value = Boolean(pagination?.next)
+    }
+    const target =
+      items.value[tab].find(
+        (item) => String(item.id) === String(requestedId || previous?.id)
+      ) || items.value[tab][0]
+    if (!pinned) {
+      selected.value = target || null
+      if (target) void selectItem(target)
+    }
   } catch (requestError) {
-    if (requestId === listRequestId)
+    if (!signal.aborted && requestId === listRequestId) {
+      listFailed.value = true
       error.value = requestError.response?.data?.detail || t('spaces.loadError')
+    }
   } finally {
-    if (requestId === listRequestId) loading.value = false
+    if (!signal.aborted && requestId === listRequestId) loading.value = false
   }
 }
 
 const loadMoreEvents = async () => {
-  if (!eventsHaveMore.value || eventsLoadingMore.value) return
+  if (loading.value || !eventsHaveMore.value || eventsLoadingMore.value) return
+  const signal = requests.start('more')
   eventsLoadingMore.value = true
   try {
-    const response = await spacesApi.getEvents(props.spaceId, {
-      page: Math.floor(items.value.events.length / 100) + 1,
-      page_size: 100
-    })
+    const response = await spacesApi.getEvents(
+      props.spaceId,
+      {
+        ...eventFilter.value,
+        page: eventPage + 1,
+        page_size: EVENT_PAGE_SIZE
+      },
+      signal
+    )
+    if (signal.aborted) return
     const data = response.data.data || response.data
     items.value.events = [...items.value.events, ...(data.list || [])]
+    eventPage = data.pagination?.page ?? eventPage + 1
     eventsHaveMore.value = Boolean(data.pagination?.next)
   } catch (requestError) {
-    error.value = requestError.response?.data?.detail || t('spaces.loadError')
+    if (!signal.aborted)
+      error.value = requestError.response?.data?.detail || t('spaces.loadError')
   } finally {
-    eventsLoadingMore.value = false
+    if (!signal.aborted) eventsLoadingMore.value = false
   }
 }
 
 const selectItem = async (item) => {
+  const signal = requests.start('detail')
   const requestId = ++detailRequestId
   const tab = activeTab.value
-  selected.value = item
+  selected.value = item.title ? item : null
   detailLoading.value = true
+  const current = () => !signal.aborted && requestId === detailRequestId
   try {
     const response =
       tab === 'notes'
-        ? await spacesApi.getNote(item.id)
+        ? await spacesApi.getNote(item.id, signal)
         : tab === 'events'
-          ? await spacesApi.getEvent(item.id)
-          : await spacesApi.getReport(item.id)
-    if (requestId === detailRequestId)
-      selected.value = response.data.data || response.data
+          ? await spacesApi.getEvent(item.id, signal)
+          : await spacesApi.getReport(item.id, signal)
+    if (!current()) return
+    const data = response.data.data || response.data
+    if (tab === 'events' && String(data.space_id) !== String(props.spaceId)) {
+      selected.value = null
+      error.value = t('spaces.loadError')
+      return
+    }
+    selected.value = data
   } catch (requestError) {
-    if (requestId === detailRequestId)
+    if (current())
       error.value = requestError.response?.data?.detail || t('spaces.loadError')
   } finally {
-    if (requestId === detailRequestId) detailLoading.value = false
+    if (current()) detailLoading.value = false
   }
 }
 
@@ -431,11 +504,16 @@ watch(
   ],
   () => {
     if (route.query.panel === 'ask') {
-      ++listRequestId
-      ++detailRequestId
+      clearTimeout(filterTimer)
+      requests.cancelAll()
+      loading.value = false
+      detailLoading.value = false
       return
     }
-    activeTab.value = tabFromRoute()
+    if (loadedSpace !== props.spaceId) eventFilter.value = {}
+    const tab = tabFromRoute()
+    if (tab !== activeTab.value) selected.value = null
+    activeTab.value = tab
     void loadActive()
   },
   { immediate: true }

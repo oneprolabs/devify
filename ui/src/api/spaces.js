@@ -62,41 +62,42 @@ export const spacesApi = {
     return api.get(`/v1/sources/${sourceId}/jobs`)
   },
 
-  getConversations(spaceId, params = {}) {
-    return api.get(`/v1/spaces/${spaceId}/conversations`, { params })
+  getConversations(spaceId, params = {}, signal) {
+    return api.get(`/v1/spaces/${spaceId}/conversations`, { params, signal })
   },
 
   getConversation(spaceId, conversationId) {
     return api.get(`/v1/spaces/${spaceId}/conversations/${conversationId}`)
   },
 
-  getMessages(spaceId, conversationId, params = {}) {
+  getMessages(spaceId, conversationId, params = {}, signal) {
     return api.get(
       `/v1/spaces/${spaceId}/conversations/${conversationId}/messages`,
-      { params }
+      { params, signal }
     )
   },
 
-  getMessage(spaceId, conversationId, messageId) {
+  getMessage(spaceId, conversationId, messageId, signal) {
     return api.get(
-      `/v1/spaces/${spaceId}/conversations/${conversationId}/messages/${messageId}`
+      `/v1/spaces/${spaceId}/conversations/${conversationId}/messages/${messageId}`,
+      { signal }
     )
   },
 
-  getNotes(spaceId, params = {}) {
-    return api.get(`/v1/spaces/${spaceId}/notes`, { params })
+  getNotes(spaceId, params = {}, signal) {
+    return api.get(`/v1/spaces/${spaceId}/notes`, { params, signal })
   },
 
-  getNote(noteId) {
-    return api.get(`/v1/notes/${noteId}`)
+  getNote(noteId, signal) {
+    return api.get(`/v1/notes/${noteId}`, { signal })
   },
 
-  getEvents(spaceId, params = {}) {
-    return api.get(`/v1/spaces/${spaceId}/events`, { params })
+  getEvents(spaceId, params = {}, signal) {
+    return api.get(`/v1/spaces/${spaceId}/events`, { params, signal })
   },
 
-  getEventTags(spaceId) {
-    return api.get(`/v1/spaces/${spaceId}/tags`)
+  getEventTags(spaceId, signal) {
+    return api.get(`/v1/spaces/${spaceId}/tags`, { signal })
   },
 
   createEventTag(spaceId, data) {
@@ -119,8 +120,8 @@ export const spacesApi = {
     return api.delete(`/v1/events/${eventId}/tags/${tagId}`)
   },
 
-  getEvent(eventId) {
-    return api.get(`/v1/events/${eventId}`)
+  getEvent(eventId, signal) {
+    return api.get(`/v1/events/${eventId}`, { signal })
   },
 
   getEventNotes(eventId, params = {}) {
@@ -135,12 +136,12 @@ export const spacesApi = {
     return api.delete(`/v1/events/${eventId}/notes/${noteId}`)
   },
 
-  getReports(spaceId, params = {}) {
-    return api.get(`/v1/spaces/${spaceId}/reports`, { params })
+  getReports(spaceId, params = {}, signal) {
+    return api.get(`/v1/spaces/${spaceId}/reports`, { params, signal })
   },
 
-  getTopics(spaceId) {
-    return api.get(`/v1/spaces/${spaceId}/topics`)
+  getTopics(spaceId, signal) {
+    return api.get(`/v1/spaces/${spaceId}/topics`, { signal })
   },
 
   createTopic(spaceId, data) {
@@ -179,12 +180,12 @@ export const spacesApi = {
     return api.post(`/v1/spaces/${spaceId}/questions`, data)
   },
 
-  getReport(reportId) {
-    return api.get(`/v1/reports/${reportId}`)
+  getReport(reportId, signal) {
+    return api.get(`/v1/reports/${reportId}`, { signal })
   },
 
-  getUploads(spaceId, params = {}) {
-    return api.get(`/v1/spaces/${spaceId}/chat/uploads`, { params })
+  getUploads(spaceId, params = {}, signal) {
+    return api.get(`/v1/spaces/${spaceId}/chat/uploads`, { params, signal })
   },
 
   createUpload(spaceId, data) {
@@ -255,8 +256,8 @@ export const spacesApi = {
     return api.patch(`/v1/spaces/${spaceId}`, data)
   },
 
-  getQuotaUsage(spaceId) {
-    return api.get(`/v1/spaces/${spaceId}/quota/usage`)
+  getQuotaUsage(spaceId, signal) {
+    return api.get(`/v1/spaces/${spaceId}/quota/usage`, { signal })
   },
 
   getQuota(spaceId) {
@@ -271,8 +272,8 @@ export const spacesApi = {
     return api.get(`/v1/spaces/${spaceId}/audit-logs`, { params })
   },
 
-  getWorkflowConfig(spaceId) {
-    return api.get(`/v1/spaces/${spaceId}/workflow-config`)
+  getWorkflowConfig(spaceId, signal) {
+    return api.get(`/v1/spaces/${spaceId}/workflow-config`, { signal })
   },
 
   updateWorkflowConfig(spaceId, data) {

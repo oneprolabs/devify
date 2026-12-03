@@ -47,6 +47,15 @@ describe('EventWorkspace', () => {
     expect(wrapper.text()).toContain('没有符合条件的事件')
   })
 
+  it('only shows the empty list hint after a successful load', async () => {
+    const wrapper = render({ events: [], listFailed: true })
+
+    expect(wrapper.find('.ws-rail-hint').exists()).toBe(false)
+
+    await wrapper.setProps({ listFailed: false })
+    expect(wrapper.find('.ws-rail-hint').text()).toContain('还没有持续事件')
+  })
+
   it('renders only event evidence in the timeline and opens its message', async () => {
     spacesApi.getEventNotes.mockResolvedValue({
       data: {

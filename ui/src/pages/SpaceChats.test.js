@@ -135,10 +135,15 @@ describe('SpaceChats', () => {
   it('opens the raw transcript first with sender avatars', async () => {
     const wrapper = await mountPage()
 
-    expect(spacesApi.getMessages).toHaveBeenCalledWith('3', 2, {
-      page_size: 100,
-      page: 'last'
-    })
+    expect(spacesApi.getMessages).toHaveBeenCalledWith(
+      '3',
+      2,
+      {
+        page_size: 100,
+        page: 'last'
+      },
+      expect.any(AbortSignal)
+    )
     expect(spacesApi.getEvents).not.toHaveBeenCalled()
     expect(wrapper.find('.msg-av').text()).toBe('都')
     expect(wrapper.text()).toContain('今天下午对齐一下')
@@ -176,10 +181,14 @@ describe('SpaceChats', () => {
     await wrapper.findAll('.det-tabs button')[0].trigger('click')
     await flushPromises()
 
-    expect(spacesApi.getEvents).toHaveBeenCalledWith('3', {
-      conversation_id: 2,
-      page_size: 100
-    })
+    expect(spacesApi.getEvents).toHaveBeenCalledWith(
+      '3',
+      {
+        conversation_id: 2,
+        page_size: 100
+      },
+      expect.any(AbortSignal)
+    )
     expect(wrapper.text()).toContain('客户追问修复时间')
   })
 
@@ -189,10 +198,14 @@ describe('SpaceChats', () => {
     await wrapper.findAll('.rail-head .seg button')[1].trigger('click')
     await flushPromises()
 
-    expect(spacesApi.getConversations).toHaveBeenLastCalledWith('3', {
-      page_size: 100,
-      filter: 'pending'
-    })
+    expect(spacesApi.getConversations).toHaveBeenLastCalledWith(
+      '3',
+      {
+        page_size: 100,
+        filter: 'pending'
+      },
+      expect.any(AbortSignal)
+    )
   })
 
   it('renders real avatars when the server provides them', async () => {
@@ -298,16 +311,33 @@ describe('SpaceChats', () => {
 
     const wrapper = await mountPage()
 
-    const image = wrapper.find('.bub-image')
+    const observers = []
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback) {
+          observers.push(callback)
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    wrapper.unmount()
+    const visibleWrapper = await mountPage()
+    observers.forEach((callback) => callback([{ isIntersecting: true }]))
+    await flushPromises()
+    const image = visibleWrapper.find('.bub-image')
     expect(image.exists()).toBe(true)
     expect(image.attributes('src')).toBe('blob:media')
-    expect(wrapper.find('.bub').exists()).toBe(false)
+    expect(visibleWrapper.find('.bub').exists()).toBe(false)
     await image.trigger('click')
-    expect(wrapper.find('[role="dialog"] img').attributes('src')).toBe(
+    expect(visibleWrapper.find('[role="dialog"] img').attributes('src')).toBe(
       'blob:media'
     )
-    await wrapper.find('[aria-label="关闭图片预览"]').trigger('click')
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    await visibleWrapper.find('[aria-label="关闭图片预览"]').trigger('click')
+    expect(visibleWrapper.find('[role="dialog"]').exists()).toBe(false)
+    visibleWrapper.unmount()
+    vi.unstubAllGlobals()
   })
 
   it('keeps an honest empty state for the chat summary', async () => {
@@ -370,10 +400,15 @@ describe('SpaceChats', () => {
     const wrapper = await mountPage()
     await wrapper.findAll('.conv-row')[1].trigger('click')
     await flushPromises()
-    expect(spacesApi.getMessages).toHaveBeenLastCalledWith('3', 5, {
-      page_size: 100,
-      page: 'last'
-    })
+    expect(spacesApi.getMessages).toHaveBeenLastCalledWith(
+      '3',
+      5,
+      {
+        page_size: 100,
+        page: 'last'
+      },
+      expect.any(AbortSignal)
+    )
 
     spacesApi.getConversations.mockRejectedValueOnce({
       response: { status: 500, data: {} }
@@ -385,10 +420,15 @@ describe('SpaceChats', () => {
 
     await refresh.trigger('click')
     await flushPromises()
-    expect(spacesApi.getMessages).toHaveBeenLastCalledWith('3', 5, {
-      page_size: 100,
-      page: 'last'
-    })
+    expect(spacesApi.getMessages).toHaveBeenLastCalledWith(
+      '3',
+      5,
+      {
+        page_size: 100,
+        page: 'last'
+      },
+      expect.any(AbortSignal)
+    )
   })
 
   it('filters the rail by search text', async () => {

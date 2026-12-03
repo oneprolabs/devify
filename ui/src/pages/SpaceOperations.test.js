@@ -112,10 +112,15 @@ describe('SpaceOperations', () => {
   it('renders sync rows with the device that produced them', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    expect(spacesApi.getUploads).toHaveBeenCalledWith(3, {
-      page_size: 25,
-      page: 1
-    })
+    expect(spacesApi.getUploads).toHaveBeenCalledWith(
+      3,
+      {
+        view: 'sync',
+        page_size: 25,
+        page: 1
+      },
+      expect.any(AbortSignal)
+    )
     expect(wrapper.text()).toContain('MacBook Pro · 工作')
     expect(wrapper.text()).toContain('Windows 台式机 · 家')
     expect(wrapper.text()).toContain('9 会话 · 412 条')
@@ -310,4 +315,53 @@ describe('SpaceOperations', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('还没有同步记录')
   })
+})
+
+it('refreshes older active batches by ID and preserves expanded history', async () => {
+  spacesApi.getUploads.mockClear()
+  vi.useFakeTimers()
+  const response = (list, next = null) => ({
+    data: {
+      data: {
+        list,
+        pagination: { next }
+      }
+    }
+  })
+  const old = { ...uploads[1], id: 841, status: 'processing' }
+  spacesApi.getUploads.mockImplementation((_space, params) => {
+    if (params.ids)
+      return Promise.resolve(response([{ ...old, status: 'completed' }]))
+    if (params.page === 2) return Promise.resolve(response([old]))
+    return Promise.resolve(response([uploads[0]], 'next'))
+  })
+  const wrapper = mountPage()
+  try {
+    await flushPromises()
+    const more = wrapper
+      .findAll('button')
+      .find((button) => button.text() === '加载更多')
+    await more.trigger('click')
+    await flushPromises()
+    const history = wrapper.findAll('.sync-row:not(.sync-head)')[1]
+    await history.trigger('click')
+    expect(wrapper.find('.stages').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(spacesApi.getUploads.mock.calls.map(([, params]) => params)).toEqual(
+      [
+        { view: 'sync', page: 1, page_size: 25 },
+        { view: 'sync', page: 2, page_size: 25 },
+        { view: 'sync', page: 1, page_size: 25 },
+        { view: 'sync', ids: '841', page_size: 100 }
+      ]
+    )
+    expect(wrapper.find('.stages').exists()).toBe(true)
+    expect(
+      wrapper.findAll('.sync-row:not(.sync-head)')[1].text()
+    ).not.toContain('等待解析')
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
 })

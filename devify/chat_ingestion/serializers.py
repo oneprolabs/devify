@@ -119,3 +119,29 @@ class UploadBatchSerializer(serializers.ModelSerializer):
             "completed_at",
         )
         read_only_fields = fields
+
+
+class UploadBatchSyncSerializer(UploadBatchSerializer):
+    class Meta(UploadBatchSerializer.Meta):
+        fields = (
+            "id",
+            "source_provider",
+            "device_id",
+            "platform",
+            "trigger",
+            "archive_size",
+            "status",
+            "error_message",
+            "message_count",
+            "duplicate_count",
+            "conversation_count",
+            "image_count",
+            "analysis_summary",
+            "created_at",
+            "updated_at",
+            "archive_received_at",
+            "parse_started_at",
+            "worker_started_at",
+            "completed_at",
+        )
+        read_only_fields = fields

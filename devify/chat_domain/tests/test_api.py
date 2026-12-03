@@ -526,3 +526,29 @@ def test_message_media_is_streamed_only_to_space_members(settings, tmp_path):
 
     client.force_authenticate(user=outsider)
     assert client.get(f"/api{part['media_url']}").status_code == 404
+
+
+def test_conversation_overview_counts_the_entire_authorized_space(
+    django_assert_max_num_queries,
+):
+    owner = User.objects.create_user(username="overview-user")
+    outsider = User.objects.create_user(username="overview-outsider")
+    space = make_space(owner, "overview-metrics")
+    other = make_space(outsider, "other-metrics")
+    first = make_conversation(space, "one")
+    first.message_count = 12
+    first.save(update_fields=["message_count"])
+    make_conversation(space, "two")
+    make_conversation(other, "hidden")
+    url = f"/api/v1/spaces/{space.pk}/conversations?view=overview&page_size=1"
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    with django_assert_max_num_queries(6):
+        response = client.get(url)
+    assert response.data["data"] == {
+        "conversation_count": 2,
+        "message_count": 13,
+    }
+
+    client.force_authenticate(user=outsider)
+    assert client.get(url).status_code == 404

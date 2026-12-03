@@ -86,8 +86,8 @@ export const authApi = {
   },
 
   // Desktop clients bound to the current account
-  getDesktopDevices() {
-    return api.get('/v1/auth/desktop/devices')
+  getDesktopDevices(signal) {
+    return api.get('/v1/auth/desktop/devices', { signal })
   },
 
   revokeDesktopDevice(deviceId) {

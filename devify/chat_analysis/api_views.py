@@ -1,4 +1,5 @@
 import uuid
+from time import perf_counter
 
 from django.db import IntegrityError, transaction
 from django.db.models import Case, When
@@ -393,22 +394,36 @@ class SpaceEventListCreateAPIView(APIView):
             detail = f"q must be at most {self.max_query_length} characters."
             return Response({"detail": detail}, status=400)
         counts = None
+        counts_ms = None
         if relevance or request.query_params.get(
             "include_relevance_counts"
         ) == "true":
             events = with_viewer_relevance(events, request.user.pk)
+            counts_started = perf_counter()
             counts = relevance_counts(events)
+            counts_ms = (perf_counter() - counts_started) * 1000
         events = filter_event_text(events, query)
         if relevance:
             events = events.filter(viewer_relevance=relevance)
+        page_started = perf_counter()
         paginator = AnalysisPagination()
         page = paginator.paginate_queryset(events, request, view=self)
+        page_ms = (perf_counter() - page_started) * 1000
+        relevance_started = perf_counter()
+        relevance_data = event_relevance(page, request.user.pk)
+        relevance_ms = (perf_counter() - relevance_started) * 1000
+        serialization_started = perf_counter()
         payload = {
-            "list": _event_data(page, request.user.pk),
+            "list": EventSerializer(
+                page,
+                many=True,
+                context={"event_relevance": relevance_data},
+            ).data,
             "pagination": _pagination_data(paginator),
             "search_supported": True,
             "completion_filter_supported": True,
         }
+        serialization_ms = (perf_counter() - serialization_started) * 1000
         if counts is not None:
             payload["relevance_counts"] = counts
         if takeover:
@@ -419,7 +434,16 @@ class SpaceEventListCreateAPIView(APIView):
                 resource_type="event",
                 metadata={"takeover_id": takeover.pk},
             )
-        return Response({"data": payload})
+        timing = [
+            f"event_page;dur={page_ms:.2f}",
+            f"event_relevance;dur={relevance_ms:.2f}",
+            f"event_serialization;dur={serialization_ms:.2f}",
+        ]
+        if counts_ms is not None:
+            timing.append(f"event_relevance_counts;dur={counts_ms:.2f}")
+        return Response(
+            {"data": payload}, headers={"Server-Timing": ", ".join(timing)}
+        )
 
     @transaction.atomic
     def post(self, request, space_id):

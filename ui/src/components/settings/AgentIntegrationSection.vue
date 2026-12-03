@@ -1,6 +1,6 @@
 <template>
   <section v-if="!otherSpace" class="ws-sect">
-    <h2 class="ws-sectt">{{ t('agentAccess.title') }}</h2>
+    <h2 class="ws-settings-heading">{{ t('agentAccess.title') }}</h2>
     <div class="ws-listcard">
       <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <header class="min-w-0">
@@ -166,7 +166,7 @@ const props = defineProps({
 })
 
 const { t, locale } = useI18n()
-const scopes = ['todos:read', 'reports:read', 'email:read', 'events:read']
+const scopes = ['todos:read', 'reports:read', 'events:read']
 const days = ref(30)
 const details = ref(null)
 const issued = ref(null)

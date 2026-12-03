@@ -227,8 +227,6 @@ def test_install_oauth_query_and_revoke(access):
         "list_todos",
         "list_reports",
         "get_report",
-        "search_email",
-        "get_email",
     }
     assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
     description = next(
@@ -266,6 +264,14 @@ def test_install_oauth_query_and_revoke(access):
         ).status_code
         == 400
     )
+
+
+def test_new_oauth_requests_cannot_grant_email_access(access):
+    client, user, _, _ = access
+    response = begin(client, ["email:read"])
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_scope"
+    assert not McpGrant.objects.filter(user=user).exists()
 
 
 @pytest.mark.parametrize(
@@ -423,10 +429,26 @@ def test_refresh_rotation_and_web_tokens_are_not_mcp_credentials(access):
 
 
 def test_cloud_queries_filter_before_paging_and_details_are_space_bound(
-    access,
+    access, monkeypatch
 ):
     client, user, space, hidden = access
-    token = authorize(client, user, space)["access_token"]
+    with monkeypatch.context() as previous_release:
+        previous_release.setattr(
+            "agent_access.services.oauth.SCOPES", (*SCOPES, "email:read")
+        )
+        legacy = authorize(client, user, space, [*SCOPES, "email:read"])
+
+    renewed = exchange(
+        client,
+        grant_type="refresh_token",
+        refresh_token=legacy["refresh_token"],
+    )
+    assert renewed.status_code == 200
+    token = renewed.json()["access_token"]
+    names = {
+        tool["name"] for tool in rpc(client, token).json()["result"]["tools"]
+    }
+    assert {"search_email", "get_email"} <= names
     now = timezone.now().replace(microsecond=0)
     chat = make_conversation(space, "cloud", "Cloud chat")
     ConversationIdentity.objects.create(

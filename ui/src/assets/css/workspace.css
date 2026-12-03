@@ -443,6 +443,15 @@
   flex-direction: column;
   gap: 10px;
 }
+.ws-settings-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+}
 .ws-sectt {
   display: flex;
   align-items: center;

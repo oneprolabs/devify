@@ -49,6 +49,8 @@ it('uses the current personal space and the advertised read-only permissions', a
   })
   await flushPromises()
   expect(page.get('h2').text()).toBe('智能体集成')
+  expect(page.get('h2').classes()).toContain('ws-settings-heading')
+  expect(page.get('header > p').text()).not.toContain('邮件')
   expect(page.get('header h3').text()).toBe('aimychats-cloud')
   const disclosure = page.get(
     'button[aria-controls="agent-access-connections"]'
@@ -75,7 +77,7 @@ it('uses the current personal space and the advertised read-only permissions', a
   expect(issue).toHaveBeenCalledWith({
     space_id: 'personal',
     days: 30,
-    scopes: ['todos:read', 'reports:read', 'email:read', 'events:read'],
+    scopes: ['todos:read', 'reports:read', 'events:read'],
     client: 'native'
   })
   const prompt = page.get('textarea').element.value
@@ -162,9 +164,10 @@ it('keeps a single prompt even when the backend advertises a WorkBuddy package',
     )
     const prompt = page.get('textarea').element.value
     expect(page.get('header h3').text()).toBe('aimychats-cloud')
-    expect(prompt).toContain(
-      '验证成功后只回复「aimychats-cloud 已安装并连接成功」'
-    )
+    expect(prompt).toContain('确认 aimychats-cloud 已安装并连接成功')
+    expect(prompt).toContain('依据 list_spaces 返回的权限')
+    expect(prompt).toContain('聊天待办、已有报告、事件与证据')
+    expect(prompt).toContain('省略验证过程、样例数据、分页参数')
     expect(prompt).not.toContain('aimychats-cloud-direct')
     expect(prompt).toContain('WorkBuddy')
     expect(prompt).toContain('single-use-code')

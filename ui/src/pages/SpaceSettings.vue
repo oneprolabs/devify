@@ -20,7 +20,7 @@
           <section class="ws-sect">
             <div class="sh device-head">
               <div>
-                <h2>
+                <h2 class="ws-settings-heading">
                   已绑定设备
                   <span v-if="devices.length" class="count">{{
                     devices.length
@@ -105,7 +105,7 @@
 
           <section class="ws-sect">
             <div class="sh">
-              <h2>
+              <h2 class="ws-settings-heading">
                 采集与分析
                 <span class="ro">只读</span>
               </h2>
@@ -131,7 +131,7 @@
 
           <section class="ws-sect">
             <div class="sh">
-              <h2>云端数据</h2>
+              <h2 class="ws-settings-heading">云端数据</h2>
               <p>
                 本机原始数据库从不上传；云端只保存解析后的消息、识别结果与报告。
               </p>
@@ -537,15 +537,6 @@ onUnmounted(() => window.clearInterval(deviceRefreshTimer))
   font-size: 10.5px;
   font-weight: 400;
   opacity: 0.82;
-}
-.sh h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
 }
 .sh p {
   margin: 0;

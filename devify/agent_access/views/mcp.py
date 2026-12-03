@@ -46,22 +46,23 @@ def register(fn):
 
 
 TOOLS = {
-    fn.__name__: register(fn)
-    for fn in (
-        tools.list_spaces,
-        tools.list_todos,
-        tools.list_reports,
-        tools.get_report,
-        tools.search_email,
-        tools.get_email,
-        events.list_events,
-        events.get_event,
+    fn.__name__: (register(fn), scope)
+    for fn, scope in (
+        (tools.list_spaces, None),
+        (tools.list_todos, "todos:read"),
+        (tools.list_reports, "reports:read"),
+        (tools.get_report, "reports:read"),
+        (tools.search_email, "email:read"),
+        (tools.get_email, "email:read"),
+        (events.list_events, "events:read"),
+        (events.get_event, "events:read"),
     )
 }
 
 
 @server.list_tools()
 async def list_tools():
+    scopes = tools.authorized_token.get().scopes
     return [
         types.Tool(
             name=tool.name,
@@ -69,21 +70,18 @@ async def list_tools():
             inputSchema=tool.parameters,
             annotations=tool.annotations,
         )
-        for tool in TOOLS.values()
-        if tool.name not in {"list_events", "get_event"}
-        or "events:read" in tools.authorized_token.get().scopes
+        for tool, scope in TOOLS.values()
+        if scope is None or scope in scopes
     ]
 
 
 @server.call_tool()
 async def call_tool(name, arguments):
-    tool = TOOLS.get(name)
-    if not tool:
+    entry = TOOLS.get(name)
+    if entry is None:
         raise ValueError("Tool not found.")
-    if (
-        name in {"list_events", "get_event"}
-        and "events:read" not in tools.authorized_token.get().scopes
-    ):
+    tool, scope = entry
+    if scope is not None and scope not in tools.authorized_token.get().scopes:
         raise ValueError("This data type has not been authorized.")
     try:
         result = await tool.run(arguments)

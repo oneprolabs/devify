@@ -1,7 +1,7 @@
 {
   "agentAccess": {
     "title": "Agent integrations",
-    "description": "Agents get read-only access to chat to-dos, reports, emails, and events.",
+    "description": "Agents get read-only access to chat to-dos, existing reports, and events with evidence.",
     "unavailable": "The cloud integration is not enabled on this Devify server.",
     "codeExpiry": "The one-time code expires at {date}.",
     "copy": "Copy installation prompt",
@@ -9,7 +9,7 @@
     "instructions": "Installation instructions",
     "installHelp": "Paste this prompt into your agent. It will exchange the one-time code automatically.",
     "skillName": "aimychats-cloud",
-    "installPrompt": "Follow {setupUrl} to install aimychats-cloud in the current agent. Skill file: {skillUrl}. Devify MCP URL: {mcpUrl}. In WorkBuddy, follow the custom MCP instructions in the guide and complete any confirmation in the app. Once private configuration is available, use your existing HTTP and local configuration features to POST JSON to {exchangeUrl} with the one-time code {code} in the code field. Store the returned credential directly in the client's private MCP settings and omit it from replies. Verify via list_spaces and a narrow authorized read. Ask me to generate a new prompt if the code expired. After successful verification, reply only that aimychats-cloud is installed and connected.",
+    "installPrompt": "Follow {setupUrl} to install aimychats-cloud in the current agent. Skill file: {skillUrl}. Devify MCP URL: {mcpUrl}. In WorkBuddy, follow the custom MCP instructions in the guide and complete any confirmation in the app. Once private configuration is available, use your existing HTTP and local configuration features to POST JSON to {exchangeUrl} with the one-time code {code} in the code field. Store the returned credential directly in the client's private MCP settings and omit it from replies. Verify via list_spaces and a narrow authorized read. Ask me to generate a new prompt if the code expired. After successful verification, confirm in one sentence that aimychats-cloud is installed and connected. Use the scopes returned by list_spaces to name its granted read-only capabilities among chat to-dos, existing reports, and events with evidence. Omit verification steps, sample data, pagination parameters, and the internal configuration key.",
     "source": "Official Skill source",
     "manage": "Authorization management",
     "connectionCount": "{count} connection | {count} connections",

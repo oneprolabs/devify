@@ -18,7 +18,7 @@ from agent_access.models import McpAuthorizationCode, McpGrant, McpToken
 from spaces.models import Space, SpaceMembership
 
 CLIENT_ID = "devify-codex"
-SCOPES = ("todos:read", "reports:read", "email:read")
+SCOPES = ("todos:read", "reports:read")
 TOKEN_FORMAT = re.compile(r"[A-Za-z0-9_-]{43}")
 CALLBACK = re.compile(
     r"http://127\.0\.0\.1:[0-9]{1,5}/callback(?:/([A-Za-z0-9_-]{12}))?"

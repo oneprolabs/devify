@@ -1,5 +1,7 @@
 import pytest
 from django.contrib.auth.models import User
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from chat_ingestion.models import UploadBatch
@@ -134,3 +136,69 @@ def test_list_reports_analysis_outcome():
     assert summary["job_count"] == 1
     assert summary["event_count"] == 1
     assert summary["retried"] is True
+
+
+def test_overview_and_id_filter_keep_upload_queries_space_bound(monkeypatch):
+    owner = User.objects.create_user(username="overview-upload-owner")
+    space = Space.objects.create(
+        name="Overview uploads",
+        slug="overview-uploads",
+        kind=Space.Kind.TEAM,
+        owner=owner,
+    )
+    SpaceMembership.objects.create(
+        space=space, user=owner, role=SpaceMembership.Role.OWNER
+    )
+    other = Space.objects.create(
+        name="Other uploads",
+        slug="other-overview-uploads",
+        kind=Space.Kind.TEAM,
+        owner=owner,
+    )
+
+    def batch(target, key):
+        return UploadBatch.objects.create(
+            space=target,
+            uploaded_by=owner,
+            source_type=UploadBatch.SourceType.WECHAT,
+            idempotency_key=key,
+        )
+
+    allowed = batch(space, "allowed")
+    newer = batch(space, "newer")
+    hidden = batch(other, "hidden")
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    url = f"/api/v1/spaces/{space.pk}/chat/uploads"
+
+    filtered = client.get(url, {"ids": f"{allowed.pk},{hidden.pk}"})
+    assert [row["id"] for row in filtered.data["data"]["list"]] == [allowed.pk]
+
+    with CaptureQueriesContext(connection) as full_queries:
+        full_response = client.get(url, {"ids": newer.pk})
+    with CaptureQueriesContext(connection) as sync_queries:
+        sync_response = client.get(
+            url, {"view": "sync", "ids": f"{newer.pk},{hidden.pk}"}
+        )
+    full = full_response.data["data"]["list"][0]
+    rows = sync_response.data["data"]["list"]
+    assert [row["id"] for row in rows] == [newer.pk]
+    assert "items" in full
+    assert "items" not in rows[0]
+    assert "archive_sha256" not in rows[0]
+    for field in ("conversation_count", "image_count", "analysis_summary"):
+        assert rows[0][field] == full[field]
+    assert len(sync_queries) < len(full_queries)
+
+    def unexpected_aggregation(_page):
+        pytest.fail("overview performed a full batch aggregation")
+
+    monkeypatch.setattr(
+        "chat_ingestion.views.batches._analysis_summaries",
+        unexpected_aggregation,
+    )
+    result = client.get(url, {"view": "overview", "page_size": 1})
+    row = result.data["data"]["list"][0]
+    assert set(row) == {"id", "created_at", "status", "message_count"}
+    assert row["id"] == newer.pk
+    assert client.get(url, {"ids": "1,invalid"}).status_code == 400

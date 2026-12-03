@@ -25,6 +25,10 @@
               </button>
             </div>
             <span class="spacer"></span>
+            <PageSpinner
+              v-if="refreshing || (loading && uploads.length)"
+              label="正在加载"
+            />
             <span class="sync-hint"
               >上传时间由客户端的备份设置决定，入库后等待分析</span
             >
@@ -41,8 +45,13 @@
               <span></span>
             </div>
 
-            <div v-if="loading && !uploads.length" class="ws-state">
-              正在读取同步记录…
+            <SkeletonRows
+              v-if="loading && !uploads.length"
+              aria-label="正在读取同步记录"
+              aria-busy="true"
+            />
+            <div v-else-if="error && !uploads.length" class="ws-state">
+              <button type="button" class="ws-btn" @click="load()">重试</button>
             </div>
             <div v-else-if="!uploads.length" class="ws-state">
               <strong>还没有同步记录</strong>
@@ -128,6 +137,9 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import PageSpinner from '@/components/ui/PageSpinner.vue'
+import SkeletonRows from '@/components/ui/SkeletonRows.vue'
+import { usePageRequests } from '@/composables/usePageRequests'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { authApi } from '@/api/auth'
 import { spacesApi } from '@/api/spaces'
@@ -143,9 +155,11 @@ const page = ref(1)
 const activeDevice = ref('all')
 const expanded = ref(null)
 const loading = ref(false)
+const refreshing = ref(false)
+const requests = usePageRequests()
 const error = ref('')
 let refreshTimer
-let refreshing = false
+
 let disposed = false
 
 const unwrap = (response) => response.data.data || response.data
@@ -199,31 +213,46 @@ const hasMore = computed(() => Boolean(pagination.value?.next))
 
 async function load({ append = false } = {}) {
   if (loading.value) return
+  requests.cancel('refresh')
+  refreshing.value = false
+  const signal = requests.start('uploads')
   loading.value = true
   error.value = ''
   const nextPage = append ? page.value + 1 : 1
   try {
-    const response = await spacesApi.getUploads(props.spaceId, {
-      page_size: UPLOAD_PAGE_SIZE,
-      page: nextPage
-    })
+    const response = await spacesApi.getUploads(
+      props.spaceId,
+      {
+        view: 'sync',
+        page_size: UPLOAD_PAGE_SIZE,
+        page: nextPage
+      },
+      signal
+    )
+    if (signal.aborted) return
     const data = unwrap(response)
     const rows = Array.isArray(data) ? data : data.list || []
-    uploads.value = append ? [...uploads.value, ...rows] : rows
+    const known = new Set(uploads.value.map((row) => row.id))
+    uploads.value = append
+      ? [...uploads.value, ...rows.filter((row) => !known.has(row.id))]
+      : rows
     pagination.value = data.pagination || null
     page.value = nextPage
     if (!append) expanded.value = null
   } catch (requestError) {
+    if (signal.aborted) return
     error.value =
       requestError.response?.data?.detail || '无法读取同步记录，请稍后重试。'
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
 async function loadDevices() {
   try {
-    const response = await authApi.getDesktopDevices()
+    const signal = requests.start('devices')
+    const response = await authApi.getDesktopDevices(signal)
+    if (signal.aborted) return
     const data = unwrap(response)
     devices.value = (Array.isArray(data) ? data : data.list || []).filter(
       (device) => device.status !== 'revoked'
@@ -235,29 +264,66 @@ async function loadDevices() {
 }
 
 async function refreshUploads() {
-  if (loading.value || refreshing) return
-  refreshing = true
+  if (loading.value || refreshing.value) return
   const spaceId = props.spaceId
-  const pages = page.value
+  const signal = requests.start('refresh')
+  refreshing.value = true
   try {
-    const results = await Promise.all(
-      Array.from({ length: pages }, (_, index) =>
-        spacesApi.getUploads(spaceId, {
+    const latest = unwrap(
+      await spacesApi.getUploads(
+        spaceId,
+        {
+          view: 'sync',
           page_size: UPLOAD_PAGE_SIZE,
-          page: index + 1
-        })
+          page: 1
+        },
+        signal
       )
     )
-    if (disposed || props.spaceId !== spaceId || page.value !== pages) return
-    const data = results.map(unwrap)
-    uploads.value = data.flatMap((result) =>
-      Array.isArray(result) ? result : result.list || []
-    )
-    pagination.value = data[data.length - 1]?.pagination || null
+    if (signal.aborted) return
+    const latestRows = Array.isArray(latest) ? latest : latest.list || []
+    const existing = new Map(latestRows.map((row) => [row.id, row]))
+    const activeIds = uploads.value
+      .filter(
+        (row) =>
+          !existing.has(row.id) &&
+          (['created', 'uploading', 'processing'].includes(row.status) ||
+            ['queued', 'running'].includes(row.analysis_summary?.state))
+      )
+      .map((row) => row.id)
+    for (let index = 0; index < activeIds.length; index += 100) {
+      const data = unwrap(
+        await spacesApi.getUploads(
+          spaceId,
+          {
+            view: 'sync',
+            ids: activeIds.slice(index, index + 100).join(','),
+            page_size: 100
+          },
+          signal
+        )
+      )
+      if (signal.aborted) return
+      for (const row of data.list || []) existing.set(row.id, row)
+    }
+    const latestIds = new Set(latestRows.map((row) => row.id))
+    uploads.value = [
+      ...latestRows,
+      ...uploads.value
+        .filter((row) => !latestIds.has(row.id))
+        .filter((row) => !activeIds.includes(row.id) || existing.has(row.id))
+        .map((row) => existing.get(row.id) || row)
+    ]
+    if (page.value === 1) {
+      uploads.value = uploads.value.filter(
+        (row) => latestIds.has(row.id) || row.id === expanded.value
+      )
+      pagination.value = latest.pagination || null
+    }
   } catch {
     // Keep the last successful result visible and retry on the next tick.
   } finally {
-    refreshing = false
+    if (!signal.aborted) refreshing.value = false
   }
 }
 
@@ -537,6 +603,9 @@ const formatBytes = (bytes) => {
 watch(
   () => props.spaceId,
   async () => {
+    requests.cancelAll()
+    loading.value = false
+    refreshing.value = false
     uploads.value = []
     pagination.value = null
     page.value = 1

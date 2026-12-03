@@ -7,6 +7,7 @@ from django.db.models import (
     Prefetch,
     Q,
     Subquery,
+    Sum,
 )
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, StreamingHttpResponse
@@ -167,6 +168,21 @@ class SpaceConversationListAPIView(APIView):
             return Response({"detail": "Space not found."}, status=404)
 
         conversations = Conversation.objects.filter(space=space)
+        if request.query_params.get("view") == "overview":
+            stats = conversations.aggregate(
+                conversation_count=Count("id"),
+                message_count=Sum("message_count", default=0),
+            )
+            if takeover:
+                audit_space_action(
+                    actor=request.user,
+                    space=space,
+                    action="chat.conversation_list_viewed",
+                    resource_type="conversation",
+                    metadata={"takeover_id": takeover.pk},
+                )
+            return Response({"data": stats})
+
         platform = request.query_params.get("platform")
         if platform:
             conversations = conversations.filter(platform=platform)
@@ -176,20 +192,17 @@ class SpaceConversationListAPIView(APIView):
                 Q(title__icontains=search)
                 | Q(source_conversation_id__icontains=search)
             )
-        total = conversations.count()
-        pending_total = _conversations_with_pending_events(
-            conversations
-        ).count()
         view_filter = request.query_params.get("filter", "").strip()
-        if view_filter == "pending":
-            conversations = _conversations_with_pending_events(conversations)
-        elif view_filter not in ("", "all"):
+        if view_filter not in ("", "all", "pending"):
             return Response(
                 {"detail": "filter must be all or pending."},
                 status=400,
             )
-        conversations = (
-            _annotate_conversation_counts(conversations)
+        pending = _conversations_with_pending_events(conversations)
+        showing_pending = view_filter == "pending"
+        listed = pending if showing_pending else conversations
+        listed = (
+            _annotate_conversation_counts(listed)
             .order_by("-last_message_at", "-id")
             .select_related("avatar")
             .annotate(
@@ -202,7 +215,14 @@ class SpaceConversationListAPIView(APIView):
         )
 
         paginator = ChatPagination()
-        page = paginator.paginate_queryset(conversations, request, view=self)
+        page = paginator.paginate_queryset(listed, request, view=self)
+        pagination = _pagination_data(paginator)
+        if showing_pending:
+            total = conversations.count()
+            pending_total = pagination["total"]
+        else:
+            total = pagination["total"]
+            pending_total = pending.count()
         data = ConversationListSerializer(
             page,
             many=True,
@@ -221,7 +241,7 @@ class SpaceConversationListAPIView(APIView):
                 "data": {
                     "list": data,
                     "counts": {"total": total, "pending": pending_total},
-                    "pagination": _pagination_data(paginator),
+                    "pagination": pagination,
                 }
             }
         )

@@ -273,6 +273,15 @@ def test_events_can_be_filtered_by_source_conversation():
 
     filtered = client.get(url, {"conversation_id": conversation.pk})
     assert filtered.status_code == 200
+    timing = filtered.headers["Server-Timing"]
+    assert set(item.split(";", 1)[0] for item in timing.split(", ")) == {
+        "event_page", "event_relevance", "event_serialization",
+    }
+    with_counts = client.get(url, {"include_relevance_counts": "true"})
+    assert with_counts.status_code == 200
+    assert (
+        "event_relevance_counts;dur=" in with_counts.headers["Server-Timing"]
+    )
     ids = [row["id"] for row in filtered.data["data"]["list"]]
     assert ids == [linked_event.pk]
     assert unlinked_event.pk not in ids

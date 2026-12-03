@@ -1,7 +1,12 @@
 <template>
   <AppLayout :padded="false">
     <div class="chats">
-      <div v-if="error" class="page-alert" role="alert">{{ error }}</div>
+      <div v-if="error" class="page-alert" role="alert">
+        {{ error }}
+        <button type="button" class="ws-btn" @click="loadConversations">
+          重试
+        </button>
+      </div>
 
       <section
         v-if="!loading && !error && !conversations.length"
@@ -105,7 +110,11 @@
               class="rail-hint"
               aria-busy="true"
             >
-              正在加载会话…
+              <SkeletonRows
+                class="motion-safe:animate-pulse"
+                aria-label="正在加载会话"
+                aria-busy="true"
+              />
             </div>
             <div
               v-else-if="!filteredConversations.length"
@@ -255,7 +264,7 @@
 
                 <section v-if="conversationView === 'events'" class="events">
                   <div v-if="eventsLoading" class="hint" aria-busy="true">
-                    正在加载事件…
+                    <PageSpinner label="正在加载事件" />
                   </div>
                   <div v-else-if="!conversationEvents.length" class="hint">
                     这个会话还没有关联的事件。事件会从整理后的聊天记录里出现。
@@ -343,7 +352,11 @@
 
                 <section v-else class="transcript">
                   <div v-if="messagesLoading" class="hint" aria-busy="true">
-                    正在加载消息…
+                    <SkeletonRows
+                      class="motion-safe:animate-pulse"
+                      aria-label="正在加载消息"
+                      aria-busy="true"
+                    />
                   </div>
                   <div v-else-if="!messages.length" class="hint">
                     这个会话还没有同步到云端的消息。
@@ -403,26 +416,13 @@
                             v-if="imageParts(message).length"
                             class="bub-media"
                           >
-                            <img
+                            <PrivateChatImage
                               v-for="part in imageParts(message)"
-                              v-show="resolveMedia(part.media_url)"
                               :key="part.id"
-                              :src="resolveMedia(part.media_url)"
+                              :url="part.media_url"
                               alt="图片"
                               class="bub-image"
-                              loading="lazy"
-                              role="button"
-                              tabindex="0"
-                              aria-label="放大图片"
-                              @click="
-                                previewImage = resolveMedia(part.media_url)
-                              "
-                              @keydown.enter.prevent="
-                                previewImage = resolveMedia(part.media_url)
-                              "
-                              @keydown.space.prevent="
-                                previewImage = resolveMedia(part.media_url)
-                              "
+                              @preview="previewImage = $event"
                             />
                           </div>
                           <VoiceBubble
@@ -452,7 +452,7 @@
                               v-if="messageDetailLoading"
                               class="hint compact"
                             >
-                              正在读取完整内容…
+                              <PageSpinner label="正在读取完整内容" />
                             </div>
                             <template v-else-if="messageDetail?.parts?.length">
                               <div
@@ -467,28 +467,12 @@
                                   >{{ partLabel(part.kind) }}</span
                                 >
                                 <p v-if="part.text">{{ part.text }}</p>
-                                <img
-                                  v-if="
-                                    part.kind === 'image' &&
-                                    part.media_url &&
-                                    resolveMedia(part.media_url)
-                                  "
-                                  :src="resolveMedia(part.media_url)"
+                                <PrivateChatImage
+                                  v-if="part.kind === 'image' && part.media_url"
+                                  :url="part.media_url"
                                   :alt="partLabel(part.kind)"
                                   class="part-image"
-                                  loading="lazy"
-                                  role="button"
-                                  tabindex="0"
-                                  aria-label="放大图片"
-                                  @click="
-                                    previewImage = resolveMedia(part.media_url)
-                                  "
-                                  @keydown.enter.prevent="
-                                    previewImage = resolveMedia(part.media_url)
-                                  "
-                                  @keydown.space.prevent="
-                                    previewImage = resolveMedia(part.media_url)
-                                  "
+                                  @preview="previewImage = $event"
                                 />
                                 <video
                                   v-else-if="
@@ -576,7 +560,10 @@ import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { spacesApi } from '@/api/spaces'
 import { useAvatars } from '@/composables/useAvatars'
-import { useChatMedia } from '@/composables/useChatMedia'
+import PageSpinner from '@/components/ui/PageSpinner.vue'
+import SkeletonRows from '@/components/ui/SkeletonRows.vue'
+import PrivateChatImage from '@/components/spaces/PrivateChatImage.vue'
+import { usePageRequests } from '@/composables/usePageRequests'
 import VoiceBubble from '@/components/spaces/VoiceBubble.vue'
 
 const props = defineProps({
@@ -584,7 +571,7 @@ const props = defineProps({
 })
 const route = useRoute()
 const { resolve: resolveAvatar } = useAvatars()
-const { resolve: resolveMedia } = useChatMedia()
+const requests = usePageRequests()
 const previewImage = ref('')
 
 const MEDIA_PLACEHOLDERS = /\[(图片|视频|语音|文件)\]/g
@@ -816,12 +803,20 @@ const conversationLoadMessage = (requestError) => {
 }
 
 const loadConversations = async () => {
+  requests.cancel('more-conversations')
+  const signal = requests.start('conversations')
+  conversationsLoadingMore.value = false
   loading.value = true
   error.value = ''
   try {
     const data = unwrap(
-      await spacesApi.getConversations(props.spaceId, conversationParams())
+      await spacesApi.getConversations(
+        props.spaceId,
+        conversationParams(),
+        signal
+      )
     )
+    if (signal.aborted) return
     conversations.value = data.list || []
     conversationsTotal.value =
       data.counts?.total ?? data.pagination?.total ?? conversations.value.length
@@ -853,6 +848,7 @@ const loadConversations = async () => {
       await selectConversation(target, view)
     }
   } catch (requestError) {
+    if (signal.aborted) return
     conversations.value = []
     conversationsTotal.value = 0
     pendingConversations.value = 0
@@ -864,7 +860,7 @@ const loadConversations = async () => {
     eventsNext.value = false
     error.value = conversationLoadMessage(requestError)
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
@@ -897,6 +893,15 @@ const openConversation = async (conversation) => {
 
 const selectConversation = async (conversation, view = 'raw') => {
   if (!conversation) return
+  requests.cancel('messages')
+  requests.cancel('more-messages')
+  requests.cancel('message-detail')
+  messagesLoadingMore.value = false
+  messageDetailLoading.value = false
+  requests.cancel('conversation-events')
+  eventsLoading.value = false
+  eventsLoadingMore.value = false
+  messagesLoading.value = false
   selectedConversation.value = conversation
   lastSelectedConversationId.value = conversation.id
   conversationView.value = view
@@ -909,9 +914,15 @@ const selectConversation = async (conversation, view = 'raw') => {
 
 let messageRequestId = 0
 const loadMessages = async (conversation) => {
+  requests.cancel('more-messages')
+  requests.cancel('message-detail')
+  messagesLoadingMore.value = false
+  messageDetailLoading.value = false
+  const signal = requests.start('messages')
   const requestId = ++messageRequestId
   const spaceId = props.spaceId
   const isCurrent = () =>
+    !signal.aborted &&
     requestId === messageRequestId &&
     spaceId === props.spaceId &&
     conversation.id === selectedConversation.value?.id
@@ -926,7 +937,7 @@ const loadMessages = async (conversation) => {
     if (focusId) params.focus_message_id = focusId
     else params.page = 'last'
     const data = unwrap(
-      await spacesApi.getMessages(spaceId, conversation.id, params)
+      await spacesApi.getMessages(spaceId, conversation.id, params, signal)
     )
     if (!isCurrent()) return
     messages.value = data.list || []
@@ -964,6 +975,7 @@ const loadEarlierMessages = async () => {
   ) {
     return
   }
+  const signal = requests.start('more-messages')
   messagesLoadingMore.value = true
   const pane = scrollPane.value
   const previousHeight = pane?.scrollHeight || 0
@@ -975,46 +987,63 @@ const loadEarlierMessages = async () => {
         {
           page: Math.max(1, messagesPage.value - 1),
           page_size: 100
-        }
+        },
+        signal
       )
     )
+    if (signal.aborted) return
     messages.value = [...(data.list || []), ...messages.value]
     messagesPage.value =
       data.pagination?.page || Math.max(1, messagesPage.value - 1)
     hasEarlier.value = Boolean(data.pagination?.previous)
     await nextTick()
-    if (pane) pane.scrollTop = pane.scrollHeight - previousHeight
+    if (!signal.aborted && pane)
+      pane.scrollTop = pane.scrollHeight - previousHeight
   } catch (requestError) {
+    if (signal.aborted) return
     error.value = requestError.response?.data?.detail || '更早的消息加载失败。'
   } finally {
-    messagesLoadingMore.value = false
+    if (!signal.aborted) messagesLoadingMore.value = false
   }
 }
 
 const loadMoreConversations = async () => {
-  if (!conversationsNext.value || conversationsLoadingMore.value) return
+  if (
+    loading.value ||
+    !conversationsNext.value ||
+    conversationsLoadingMore.value
+  )
+    return
+  const signal = requests.start('more-conversations')
   conversationsLoadingMore.value = true
   try {
     const data = unwrap(
-      await spacesApi.getConversations(props.spaceId, {
-        ...conversationParams(),
-        page: Math.floor(conversations.value.length / 100) + 1
-      })
+      await spacesApi.getConversations(
+        props.spaceId,
+        {
+          ...conversationParams(),
+          page: Math.floor(conversations.value.length / 100) + 1
+        },
+        signal
+      )
     )
+    if (signal.aborted) return
     conversations.value = [...conversations.value, ...(data.list || [])]
     conversationsNext.value = Boolean(data.pagination?.next)
     conversationsTotal.value =
       data.pagination?.total ?? conversationsTotal.value
   } catch (requestError) {
+    if (signal.aborted) return
     error.value = requestError.response?.data?.detail || '更多会话加载失败。'
   } finally {
-    conversationsLoadingMore.value = false
+    if (!signal.aborted) conversationsLoadingMore.value = false
   }
 }
 
 const loadConversationEvents = async ({ more = false } = {}) => {
   if (!selectedConversation.value) return
   if (more && (!eventsNext.value || eventsLoadingMore.value)) return
+  const signal = requests.start('conversation-events')
   if (more) eventsLoadingMore.value = true
   else eventsLoading.value = true
   try {
@@ -1024,7 +1053,10 @@ const loadConversationEvents = async ({ more = false } = {}) => {
     }
     if (more)
       params.page = Math.floor(conversationEvents.value.length / 100) + 1
-    const data = unwrap(await spacesApi.getEvents(props.spaceId, params))
+    const data = unwrap(
+      await spacesApi.getEvents(props.spaceId, params, signal)
+    )
+    if (signal.aborted) return
     conversationEvents.value = more
       ? [...conversationEvents.value, ...(data.list || [])]
       : data.list || []
@@ -1032,38 +1064,47 @@ const loadConversationEvents = async ({ more = false } = {}) => {
       data.pagination?.total ?? conversationEvents.value.length
     eventsNext.value = Boolean(data.pagination?.next)
   } catch {
+    if (signal.aborted) return
     if (!more) {
       conversationEvents.value = []
       eventsTotal.value = 0
     }
     error.value = '会话事件加载失败，请稍后重试。'
   } finally {
-    eventsLoading.value = false
-    eventsLoadingMore.value = false
+    if (!signal.aborted) {
+      eventsLoading.value = false
+      eventsLoadingMore.value = false
+    }
   }
 }
 
 const toggleMessage = async (message) => {
   if (expandedMessageId.value === message.id) {
+    requests.cancel('message-detail')
+    messageDetailLoading.value = false
     expandedMessageId.value = null
     messageDetail.value = null
     return
   }
+  const signal = requests.start('message-detail')
   expandedMessageId.value = message.id
   messageDetail.value = null
   messageDetailLoading.value = true
   try {
-    messageDetail.value = unwrap(
+    const detail = unwrap(
       await spacesApi.getMessage(
         props.spaceId,
         selectedConversation.value.id,
-        message.id
+        message.id,
+        signal
       )
     )
+    if (!signal.aborted) messageDetail.value = detail
   } catch (requestError) {
+    if (signal.aborted) return
     error.value = requestError.response?.data?.detail || '完整消息加载失败。'
   } finally {
-    messageDetailLoading.value = false
+    if (!signal.aborted) messageDetailLoading.value = false
   }
 }
 
@@ -1106,8 +1147,14 @@ watch(
 watch(
   () => props.spaceId,
   () => {
+    requests.cancelAll()
     selectedConversation.value = null
     messages.value = []
+    messagesLoading.value = false
+    messagesLoadingMore.value = false
+    messageDetailLoading.value = false
+    eventsLoading.value = false
+    eventsLoadingMore.value = false
     mobileMessage.value = false
     loadConversations()
   }

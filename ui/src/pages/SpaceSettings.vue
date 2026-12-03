@@ -9,6 +9,7 @@
           :disabled="loading"
           @click="load"
         >
+          <PageSpinner v-if="loading" label="正在刷新设置" />
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
       </header>
@@ -46,7 +47,11 @@
                 v-if="pendingSections.has('设备列表') && !devices.length"
                 class="ws-state"
               >
-                正在加载设备…
+                <SkeletonRows
+                  class="motion-safe:animate-pulse"
+                  aria-label="正在加载设备"
+                  aria-busy="true"
+                />
               </div>
               <div v-else-if="!devices.length" class="ws-state">
                 <strong>还没有登记设备</strong>
@@ -112,14 +117,19 @@
               <p>这些默认值保存在云端，客户端上传与云端分析都按它执行。</p>
             </div>
             <div class="ws-listcard">
-              <div v-if="!workflow" class="ws-state">
-                {{
-                  pendingSections.has('处理默认值')
-                    ? '正在加载处理默认值…'
-                    : '暂时无法读取处理默认值。'
-                }}
+              <div
+                v-if="pendingSections.has('处理默认值')"
+                class="ws-state compact"
+              >
+                <PageSpinner label="正在读取处理默认值" />
               </div>
-              <template v-else>
+              <div
+                v-if="!workflow && !pendingSections.has('处理默认值')"
+                class="ws-state"
+              >
+                暂时无法读取处理默认值。
+              </div>
+              <template v-if="workflow">
                 <div v-for="row in analysisRows" :key="row.label" class="ws-kv">
                   <span class="k">{{ row.label }}</span>
                   <span>{{ row.value }}</span>
@@ -137,14 +147,19 @@
               </p>
             </div>
             <div class="ws-listcard">
-              <div v-if="!usage" class="ws-state">
-                {{
-                  pendingSections.has('云端用量')
-                    ? '正在加载云端用量…'
-                    : '暂时无法读取云端用量。'
-                }}
+              <div
+                v-if="pendingSections.has('云端用量')"
+                class="ws-state compact"
+              >
+                <PageSpinner label="正在读取云端用量" />
               </div>
-              <template v-else>
+              <div
+                v-if="!usage && !pendingSections.has('云端用量')"
+                class="ws-state"
+              >
+                暂时无法读取云端用量。
+              </div>
+              <template v-if="usage">
                 <div class="ws-kv">
                   <span class="k">已用空间</span>
                   <span class="cloud-value">
@@ -179,6 +194,9 @@
 </template>
 
 <script setup>
+import PageSpinner from '@/components/ui/PageSpinner.vue'
+import SkeletonRows from '@/components/ui/SkeletonRows.vue'
+import { usePageRequests } from '@/composables/usePageRequests'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AgentIntegrationSection from '@/components/settings/AgentIntegrationSection.vue'
@@ -195,6 +213,7 @@ const workflow = ref(null)
 const usage = ref(null)
 const quota = ref(null)
 const latestUpload = ref(null)
+const requests = usePageRequests()
 const pendingSections = ref(new Set())
 const loading = computed(() => pendingSections.value.size > 0)
 const revoking = ref('')
@@ -307,7 +326,7 @@ const aiCallLimitHint = computed(() =>
 )
 
 async function load() {
-  if (loading.value) return
+  const signal = requests.start('settings')
   const spaceId = props.spaceId
   const failures = []
   error.value = ''
@@ -320,21 +339,22 @@ async function load() {
 
   async function loadSection(label, fetch, apply) {
     try {
-      apply(unwrap(await fetch()))
+      const data = unwrap(await fetch())
+      if (!signal.aborted) apply(data)
     } catch {
-      if (label !== '最近上传') {
+      if (!signal.aborted && label !== '最近上传') {
         failures.push(label)
         error.value = `无法读取${failures.join('、')}，请稍后重试。`
       }
     } finally {
-      pendingSections.value.delete(label)
+      if (!signal.aborted) pendingSections.value.delete(label)
     }
   }
 
   await Promise.all([
     loadSection(
       '设备列表',
-      () => authApi.getDesktopDevices(),
+      () => authApi.getDesktopDevices(signal),
       (data) => {
         devices.value = (Array.isArray(data) ? data : data.list || []).filter(
           (device) => device.status !== 'revoked'
@@ -343,14 +363,14 @@ async function load() {
     ),
     loadSection(
       '处理默认值',
-      () => spacesApi.getWorkflowConfig(spaceId),
+      () => spacesApi.getWorkflowConfig(spaceId, signal),
       (data) => {
         workflow.value = data
       }
     ),
     loadSection(
       '云端用量',
-      () => spacesApi.getQuotaUsage(spaceId),
+      () => spacesApi.getQuotaUsage(spaceId, signal),
       (data) => {
         usage.value = data.usage || null
         quota.value = data.quota || null
@@ -358,7 +378,12 @@ async function load() {
     ),
     loadSection(
       '最近上传',
-      () => spacesApi.getUploads(spaceId, { page_size: 1 }),
+      () =>
+        spacesApi.getUploads(
+          spaceId,
+          { page_size: 1, view: 'overview' },
+          signal
+        ),
       (data) => {
         const rows = Array.isArray(data) ? data : data.list || []
         latestUpload.value = rows[0] || null
@@ -490,8 +515,11 @@ const sceneText = (scene) =>
 
 let deviceRefreshTimer
 async function refreshDevices() {
+  if (loading.value) return
+  const signal = requests.start('devices')
   try {
-    const data = unwrap(await authApi.getDesktopDevices())
+    const data = unwrap(await authApi.getDesktopDevices(signal))
+    if (signal.aborted) return
     devices.value = (Array.isArray(data) ? data : data.list || []).filter(
       (device) => device.status !== 'revoked'
     )

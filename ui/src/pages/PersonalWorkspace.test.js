@@ -82,7 +82,11 @@ describe('PersonalWorkspace', () => {
 
     expect(router.currentRoute.value.path).toBe('/spaces/3/overview')
     expect(spacesApi.getSpaces).toHaveBeenCalledOnce()
-    expect(spacesApi.getReports).toHaveBeenCalledWith('3', { page_size: 1 })
+    expect(spacesApi.getReports).toHaveBeenCalledWith(
+      '3',
+      { page_size: 1 },
+      expect.any(AbortSignal)
+    )
 
     await wrapper.get('.refresh').trigger('click')
     await flushPromises()

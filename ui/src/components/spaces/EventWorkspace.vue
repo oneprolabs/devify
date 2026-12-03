@@ -6,7 +6,11 @@
           <div class="ws-rail-top">
             <div class="ws-rail-title">
               <h1 id="event-rail-title">事件</h1>
-              <span>{{ openCount }} 个未完成 · 跨全部会话</span>
+              <span>{{
+                remoteFilters
+                  ? `${filteredTotal ?? '—'} 个匹配事件`
+                  : `${openCount} 个未完成 · 跨全部会话`
+              }}</span>
             </div>
             <button
               v-if="canCreate"
@@ -32,6 +36,7 @@
             </svg>
             <input
               v-model.trim="search"
+              maxlength="200"
               type="search"
               aria-label="搜索事件"
               placeholder="搜索事件"
@@ -46,24 +51,31 @@
               :aria-pressed="activeFilter === filter.value"
               @click="activeFilter = filter.value"
             >
-              {{ filter.label }}<span>{{ filter.count }}</span>
+              {{ filter.label
+              }}<span v-if="!remoteFilters">{{ filter.count }}</span>
             </button>
           </div>
         </div>
         <div class="ws-rail-body">
-          <div v-if="loading" class="ws-rail-hint" aria-busy="true">
-            正在加载事件…
-          </div>
-          <div v-else-if="!filtered.length" class="ws-rail-hint">
+          <SkeletonRows
+            v-if="loading && !filtered.length"
+            class="motion-safe:animate-pulse"
+            aria-label="正在读取事件"
+            aria-busy="true"
+          />
+          <PageSpinner v-else-if="loading" label="正在加载" />
+          <div
+            v-if="!loading && !listFailed && !filtered.length"
+            class="ws-rail-hint"
+          >
             {{
-              events.length
+              events.length || search || activeFilter !== 'all'
                 ? '没有符合条件的事件。'
                 : '还没有持续事件。整理信息被识别成事件后会出现在这里。'
             }}
           </div>
           <button
             v-for="event in filtered"
-            v-else
             :key="event.id"
             type="button"
             class="ws-row"
@@ -132,7 +144,12 @@
         </header>
 
         <div class="ws-det-body">
-          <div v-if="detailLoading" class="ws-state" aria-busy="true">
+          <PageSpinner v-if="detailLoading" label="正在加载" />
+          <div
+            v-if="detailLoading && !selected"
+            class="ws-state"
+            aria-busy="true"
+          >
             正在加载事件…
           </div>
           <div v-else-if="!selected" class="ws-state" role="status">
@@ -180,6 +197,8 @@
               <select
                 v-if="canEdit"
                 v-model="tagToAdd"
+                @focus="loadTags"
+                @pointerdown="loadTags"
                 aria-label="添加事件标签"
                 @change="
                   addTag(
@@ -187,7 +206,9 @@
                   )
                 "
               >
-                <option value="">添加标签</option>
+                <option value="">
+                  {{ tagsLoading ? '正在读取标签…' : '添加标签' }}
+                </option>
                 <option
                   v-for="tag in tags.filter(
                     (item) =>
@@ -302,6 +323,9 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import PageSpinner from '@/components/ui/PageSpinner.vue'
+import SkeletonRows from '@/components/ui/SkeletonRows.vue'
+import { usePageRequests } from '@/composables/usePageRequests'
 import { spacesApi } from '@/api/spaces'
 
 const props = defineProps({
@@ -309,11 +333,14 @@ const props = defineProps({
   events: { type: Array, default: () => [] },
   selected: { type: Object, default: null },
   loading: Boolean,
+  listFailed: Boolean,
   detailLoading: Boolean,
   canEdit: Boolean,
   canCreate: Boolean,
   hasMore: Boolean,
-  loadingMore: Boolean
+  loadingMore: Boolean,
+  remoteFilters: Boolean,
+  filteredTotal: { type: Number, default: null }
 })
 const emit = defineEmits([
   'select',
@@ -323,13 +350,26 @@ const emit = defineEmits([
   'create',
   'ask',
   'load-more',
-  'select-citation'
+  'select-citation',
+  'filter-change'
 ])
 
 const search = ref('')
 const activeFilter = ref('all')
 const mobileDetail = ref(false)
 const tags = ref([])
+const tagsLoading = ref(false)
+const requests = usePageRequests()
+let tagsLoaded = false
+watch([search, activeFilter], () => {
+  if (props.remoteFilters)
+    emit('filter-change', {
+      ...(search.value && { q: search.value }),
+      ...(activeFilter.value !== 'all' && {
+        status: activeFilter.value === 'open' ? 'unfinished' : 'done'
+      })
+    })
+})
 const tagToAdd = ref('')
 const followup = ref('')
 const summaryExpanded = ref(false)
@@ -355,15 +395,17 @@ const filters = computed(() => [
   { value: 'all', label: '全部', count: props.events.length }
 ])
 const filtered = computed(() =>
-  props.events.filter((item) => {
-    const matchesFilter =
-      activeFilter.value === 'all' ||
-      (activeFilter.value === 'done'
-        ? item.status === 'done'
-        : item.status !== 'done')
-    const haystack = `${item.title} ${item.content || ''}`.toLowerCase()
-    return matchesFilter && haystack.includes(search.value.toLowerCase())
-  })
+  props.remoteFilters
+    ? props.events
+    : props.events.filter((item) => {
+        const matchesFilter =
+          activeFilter.value === 'all' ||
+          (activeFilter.value === 'done'
+            ? item.status === 'done'
+            : item.status !== 'done')
+        const haystack = `${item.title} ${item.content || ''}`.toLowerCase()
+        return matchesFilter && haystack.includes(search.value.toLowerCase())
+      })
 )
 const statusLabel = (status) =>
   ({ open: '未完成', in_progress: '进行中', done: '已完成' })[status] ||
@@ -426,11 +468,18 @@ function openEvidence(evidence) {
   })
 }
 async function loadTags() {
+  if (tagsLoaded || tagsLoading.value) return
+  const signal = requests.start('tags')
+  tagsLoading.value = true
   try {
-    const response = await spacesApi.getEventTags(props.spaceId)
+    const response = await spacesApi.getEventTags(props.spaceId, signal)
+    if (signal.aborted) return
     tags.value = response.data.data || response.data || []
+    tagsLoaded = true
   } catch {
-    tags.value = []
+    // Opening the selector again retries this optional lookup.
+  } finally {
+    if (!signal.aborted) tagsLoading.value = false
   }
 }
 async function createTag() {
@@ -483,7 +532,10 @@ watch(
     search.value = ''
     activeFilter.value = 'all'
     mobileDetail.value = false
-    loadTags()
+    requests.cancelAll()
+    tags.value = []
+    tagsLoading.value = false
+    tagsLoaded = false
   },
   { immediate: true }
 )

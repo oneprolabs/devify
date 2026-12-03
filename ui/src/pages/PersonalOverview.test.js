@@ -32,7 +32,7 @@ const paginated = (list) => ({
       pagination: {
         total: list.length,
         page: 1,
-        page_size: 100,
+        view: 'overview',
         next: null,
         previous: null
       }
@@ -95,6 +95,20 @@ const space = {
   admin_takeover_active: false
 }
 
+function conversationStats(items) {
+  const counts = items.map(({ message_count }) => message_count)
+  return {
+    data: {
+      data: {
+        conversation_count: items.length,
+        message_count: counts.every(Number.isSafeInteger)
+          ? counts.reduce((sum, count) => sum + count, 0)
+          : null
+      }
+    }
+  }
+}
+
 function button(wrapper, label) {
   const matches = wrapper
     .findAll('button')
@@ -127,7 +141,9 @@ describe('PersonalOverview', () => {
     )
     spacesApi.getReports.mockResolvedValue(paginated(reports))
     spacesApi.getUploads.mockResolvedValue(paginated(uploads))
-    spacesApi.getConversations.mockResolvedValue(paginated(conversations))
+    spacesApi.getConversations.mockResolvedValue(
+      conversationStats(conversations)
+    )
     spacesApi.getTopics.mockResolvedValue({ data: { data: topics } })
     spacesApi.takeoverSpace.mockResolvedValue({ data: {} })
   })
@@ -176,20 +192,40 @@ describe('PersonalOverview', () => {
 
     expect(spacesApi.getSpaces).toHaveBeenCalledOnce()
     expect(spacesApi.getEvents).toHaveBeenCalledOnce()
-    expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'unfinished',
-      page_size: 5
-    })
-    expect(spacesApi.getReports).toHaveBeenCalledWith(spaceId, {
-      page_size: 1
-    })
-    expect(spacesApi.getUploads).toHaveBeenCalledWith(spaceId, {
-      page_size: 20
-    })
-    expect(spacesApi.getConversations).toHaveBeenCalledWith(spaceId, {
-      page_size: 100
-    })
-    expect(spacesApi.getTopics).toHaveBeenCalledWith(spaceId)
+    expect(spacesApi.getEvents).toHaveBeenCalledWith(
+      spaceId,
+      {
+        status: 'unfinished',
+        page_size: 5
+      },
+      expect.any(AbortSignal)
+    )
+    expect(spacesApi.getReports).toHaveBeenCalledWith(
+      spaceId,
+      {
+        page_size: 1
+      },
+      expect.any(AbortSignal)
+    )
+    expect(spacesApi.getUploads).toHaveBeenCalledWith(
+      spaceId,
+      {
+        page_size: 4,
+        view: 'overview'
+      },
+      expect.any(AbortSignal)
+    )
+    expect(spacesApi.getConversations).toHaveBeenCalledWith(
+      spaceId,
+      {
+        view: 'overview'
+      },
+      expect.any(AbortSignal)
+    )
+    expect(spacesApi.getTopics).toHaveBeenCalledWith(
+      spaceId,
+      expect.any(AbortSignal)
+    )
     expectMetric(wrapper, '云端会话', '3')
     expectMetric(wrapper, '未完成事件', '6')
     expectMetric(wrapper, '主题订阅', '2')
@@ -282,7 +318,7 @@ describe('PersonalOverview', () => {
     const wrapper = mountPage()
     await flushPromises()
     spacesApi.getConversations.mockResolvedValue(
-      paginated([{ id: 14, message_count: 42 }])
+      conversationStats([{ id: 14, message_count: 42 }])
     )
     spacesApi.getEvents.mockResolvedValue(paginated([]))
 
@@ -301,7 +337,7 @@ describe('PersonalOverview', () => {
     spacesApi.getEvents.mockResolvedValue(paginated([]))
     spacesApi.getReports.mockResolvedValue(paginated([]))
     spacesApi.getUploads.mockResolvedValue(paginated([]))
-    spacesApi.getConversations.mockResolvedValue(paginated([]))
+    spacesApi.getConversations.mockResolvedValue(conversationStats([]))
     spacesApi.getTopics.mockResolvedValue({ data: { data: [] } })
     const wrapper = mountPage()
     await flushPromises()
@@ -362,7 +398,7 @@ describe('PersonalOverview', () => {
     await flushPromises()
     spacesApi.getReports.mockRejectedValueOnce(new Error('network error'))
     spacesApi.getConversations.mockResolvedValueOnce(
-      paginated([{ id: 15, message_count: 42 }])
+      conversationStats([{ id: 15, message_count: 42 }])
     )
     await button(wrapper, '刷新').trigger('click')
     await flushPromises()
@@ -514,10 +550,14 @@ describe('PersonalOverview', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(spacesApi.getEvents).toHaveBeenCalledOnce()
-    expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'unfinished',
-      page_size: 5
-    })
+    expect(spacesApi.getEvents).toHaveBeenCalledWith(
+      spaceId,
+      {
+        status: 'unfinished',
+        page_size: 5
+      },
+      expect.any(AbortSignal)
+    )
     expectMetric(wrapper, '未完成事件', '121')
     expect(wrapper.findAll('.event-row')[0].text()).toContain('最新进行中')
     expect(wrapper.text()).toContain('待处理0')
@@ -568,7 +608,7 @@ describe('PersonalOverview', () => {
 
   it('does not replace missing or invalid counts with zero', async () => {
     spacesApi.getConversations.mockResolvedValue(
-      paginated([{ id: 1, message_count: null }])
+      conversationStats([{ id: 1, message_count: null }])
     )
     spacesApi.getUploads.mockResolvedValue(
       paginated([{ id: 4, status: 'completed' }])
@@ -634,10 +674,14 @@ describe('PersonalOverview', () => {
       spaceId,
       'Prepare default personal workspace'
     )
-    expect(spacesApi.getEvents).toHaveBeenCalledWith(spaceId, {
-      status: 'unfinished',
-      page_size: 5
-    })
+    expect(spacesApi.getEvents).toHaveBeenCalledWith(
+      spaceId,
+      {
+        status: 'unfinished',
+        page_size: 5
+      },
+      expect.any(AbortSignal)
+    )
     expect(wrapper.text()).not.toContain('准备个人工作台')
     expectMetric(wrapper, '云端会话', '3')
   })

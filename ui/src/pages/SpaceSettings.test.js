@@ -122,7 +122,9 @@ describe('SpaceSettings', () => {
 
     expect(wrapper.text()).toContain('MacBook Pro · 工作')
     expect(wrapper.text()).toContain('自动处理')
-    expect(wrapper.text()).toContain('正在加载云端用量')
+    expect(
+      wrapper.find('[role="status"][aria-label="正在读取云端用量"]').exists()
+    ).toBe(true)
 
     resolveUsage({ data: { data: { usage: { message_count: 12 } } } })
     await flushPromises()
@@ -173,7 +175,10 @@ describe('SpaceSettings', () => {
   it('renders the stored processing defaults read-only', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    expect(spacesApi.getWorkflowConfig).toHaveBeenCalledWith(3)
+    expect(spacesApi.getWorkflowConfig).toHaveBeenCalledWith(
+      3,
+      expect.any(AbortSignal)
+    )
     expect(wrapper.text()).toContain('自动处理')
     expect(wrapper.text()).toContain('开启')
     expect(wrapper.text()).toContain('简体中文')
@@ -188,7 +193,10 @@ describe('SpaceSettings', () => {
   it('renders real cloud usage numbers', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    expect(spacesApi.getQuotaUsage).toHaveBeenCalledWith(3)
+    expect(spacesApi.getQuotaUsage).toHaveBeenCalledWith(
+      3,
+      expect.any(AbortSignal)
+    )
     expect(wrapper.text()).toContain('186 MB')
     expect(wrapper.text()).toContain('9,412 条消息')
     expect(wrapper.text()).toContain('312 个媒体文件')

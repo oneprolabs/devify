@@ -14,9 +14,11 @@
             type="button"
             class="refresh"
             :disabled="loading"
+            :aria-busy="loading"
             @click="load()"
           >
             <svg
+              :class="{ 'motion-safe:animate-spin': loading }"
               aria-hidden="true"
               viewBox="0 0 24 24"
               fill="none"
@@ -171,7 +173,13 @@
                 ></span>
                 <span class="sr-only">加载中…</span>
               </strong>
-              <strong v-else>{{ stat.value }}</strong>
+              <strong v-else>
+                {{ stat.value }}
+                <PageSpinner
+                  v-if="pendingSources.has(stat.source)"
+                  label="正在刷新统计"
+                />
+              </strong>
               <small>{{ stat.detail }}</small>
               <span class="stat-icon" :class="stat.target" aria-hidden="true">
                 <svg
@@ -269,6 +277,8 @@ import {
   uploadStatusText,
   validCount
 } from '@/components/overview/formatters'
+import PageSpinner from '@/components/ui/PageSpinner.vue'
+import { usePageRequests } from '@/composables/usePageRequests'
 import { spacesApi } from '@/api/spaces'
 import { authApi } from '@/api/auth'
 import apiConfig from '@/config/api'
@@ -312,13 +322,13 @@ function dismissDesktopPrompt() {
     /* Keep it closed for this visit. */
   }
 }
-async function loadDesktopDevices(version) {
+async function loadDesktopDevices(version, signal) {
   devicesLoaded.value = false
   try {
-    const data = unwrap(await authApi.getDesktopDevices())
+    const data = unwrap(await authApi.getDesktopDevices(signal))
     const list = Array.isArray(data) ? data : data?.list
     if (!Array.isArray(list)) throw new Error('Invalid device list')
-    if (version !== requestVersion) return
+    if (signal.aborted || version !== requestVersion) return
     hasDesktopDevice.value = list.some((device) => device.status !== 'revoked')
     devicesLoaded.value = true
   } catch {
@@ -338,28 +348,22 @@ const enabledTopics = computed(() => {
 const latestReport = computed(() => reports.value?.[0] || null)
 const latestUpload = computed(() => uploads.value?.[0] || null)
 const messageCount = computed(() => {
-  if (
-    !conversations.value ||
-    !conversations.value.every((item) => validCount(item.message_count))
-  )
-    return '—'
-  const total = conversations.value.reduce(
-    (sum, item) => sum + Number(item.message_count),
-    0
-  )
-  return Number.isSafeInteger(total) ? total.toLocaleString('zh-CN') : '—'
+  const count = conversations.value?.message_count
+  return validCount(count) ? Number(count).toLocaleString('zh-CN') : '—'
 })
 const stats = computed(() => [
   {
     target: 'chats',
+    source: 'conversations',
     label: '云端会话',
     pending:
       conversations.value === null && pendingSources.value.has('conversations'),
-    value: conversations.value?.length ?? '—',
-    detail: '当前加载的会话'
+    value: conversations.value?.conversation_count ?? '—',
+    detail: '当前空间的会话总数'
   },
   {
     target: 'events',
+    source: 'events',
     label: '未完成事件',
     pending: unfinishedEvents.value === null && eventsLoading.value,
     value: unfinishedEvents.value?.total ?? '—',
@@ -367,6 +371,7 @@ const stats = computed(() => [
   },
   {
     target: 'topics',
+    source: 'topics',
     label: '主题订阅',
     pending: topics.value === null && pendingSources.value.has('topics'),
     value: topics.value?.length ?? '—',
@@ -381,11 +386,12 @@ const stats = computed(() => [
   },
   {
     target: 'sync',
+    source: 'conversations',
     label: '会话消息',
     pending:
       conversations.value === null && pendingSources.value.has('conversations'),
     value: messageCount.value,
-    detail: '已列出会话的消息数'
+    detail: '当前空间的会话消息总数'
   }
 ])
 
@@ -396,9 +402,11 @@ const list = (response) => {
   return data.list
 }
 
+const requests = usePageRequests()
 async function load(workspaceSpace = null) {
+  const signal = requests.start('overview')
   const version = ++requestVersion
-  void loadDesktopDevices(version)
+  void loadDesktopDevices(version, signal)
   const spaceId = props.spaceId
   loading.value = true
   pendingSources.value = new Set()
@@ -407,11 +415,12 @@ async function load(workspaceSpace = null) {
     let current = workspaceSpace
     if (!current || String(current.id) !== String(spaceId)) {
       const spaces = unwrap(await spacesApi.getSpaces())
-      if (version !== requestVersion) return
+      if (signal.aborted || version !== requestVersion) return
       const spaceList = Array.isArray(spaces) ? spaces : spaces?.list
       if (!Array.isArray(spaceList)) throw new Error('空间列表数据格式无效')
       current = spaceList.find((item) => String(item.id) === String(spaceId))
     }
+    if (signal.aborted) return
     if (current?.is_global_admin && !current.admin_takeover_active) {
       needsTakeover.value = true
       return
@@ -424,7 +433,11 @@ async function load(workspaceSpace = null) {
         name: '未完成事件',
         target: unfinishedEvents,
         fetch: () =>
-          spacesApi.getEvents(spaceId, { status: 'unfinished', page_size: 5 }),
+          spacesApi.getEvents(
+            spaceId,
+            { status: 'unfinished', page_size: 5 },
+            signal
+          ),
         parse: (response) => {
           const items = list(response)
           const total = unwrap(response)?.pagination?.total
@@ -441,28 +454,43 @@ async function load(workspaceSpace = null) {
         key: 'reports',
         name: '报告',
         target: reports,
-        fetch: () => spacesApi.getReports(spaceId, { page_size: 1 }),
+        fetch: () => spacesApi.getReports(spaceId, { page_size: 1 }, signal),
         parse: list
       },
       {
         key: 'uploads',
         name: '同步记录',
         target: uploads,
-        fetch: () => spacesApi.getUploads(spaceId, { page_size: 20 }),
+        fetch: () =>
+          spacesApi.getUploads(
+            spaceId,
+            { page_size: 4, view: 'overview' },
+            signal
+          ),
         parse: list
       },
       {
         key: 'conversations',
         name: '会话',
         target: conversations,
-        fetch: () => spacesApi.getConversations(spaceId, { page_size: 100 }),
-        parse: list
+        fetch: () =>
+          spacesApi.getConversations(spaceId, { view: 'overview' }, signal),
+        parse: (response) => {
+          const data = unwrap(response)
+          if (
+            !validCount(data?.conversation_count) ||
+            !(data.message_count === null || validCount(data.message_count))
+          ) {
+            throw new Error('会话统计格式无效')
+          }
+          return data
+        }
       },
       {
         key: 'topics',
         name: '主题',
         target: topics,
-        fetch: () => spacesApi.getTopics(spaceId),
+        fetch: () => spacesApi.getTopics(spaceId, signal),
         parse: (response) => {
           const data = unwrap(response)
           if (!Array.isArray(data)) throw new Error('主题数据格式无效')
@@ -476,9 +504,9 @@ async function load(workspaceSpace = null) {
       sources.map(async ({ key, name, target, fetch, parse }) => {
         try {
           const data = parse(await fetch())
-          if (version === requestVersion) target.value = data
+          if (!signal.aborted && version === requestVersion) target.value = data
         } catch (reason) {
-          if (version !== requestVersion) return
+          if (signal.aborted || version !== requestVersion) return
           failed.push({ name, reason })
           const detail = failed
             .map(({ reason }) => reason?.response?.data?.detail)

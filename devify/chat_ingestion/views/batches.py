@@ -11,6 +11,7 @@ from chat_ingestion.models import UploadBatch
 from chat_ingestion.serializers import (
     UploadBatchCreateSerializer,
     UploadBatchSerializer,
+    UploadBatchSyncSerializer,
 )
 from chat_ingestion.services import RevokeRejected, revoke_upload
 from chat_ingestion.services.devices import _resolve_upload_device
@@ -43,28 +44,55 @@ class UploadBatchCreateAPIView(APIView):
         space, takeover = _authorized_space_for_read(request.user, space_id)
         if space is None:
             return Response({"detail": "Space not found."}, status=404)
-        batches = (
-            UploadBatch.objects.filter(space=space)
-            .select_related("source")
-            .prefetch_related("items")
-            .order_by("-created_at", "-id")
-        )
+        batches = UploadBatch.objects.filter(space=space)
         status_filter = request.query_params.get("status")
         if status_filter:
             batches = batches.filter(status=status_filter)
+        batch_ids = request.query_params.get("ids", "")
+        if batch_ids:
+            ids = batch_ids.split(",")
+            if len(ids) > 100 or any(
+                not value.isascii()
+                or not value.isdigit()
+                or len(value) > 18
+                for value in ids
+            ):
+                return Response({"detail": "Invalid batch IDs."}, status=400)
+            batches = batches.filter(pk__in=[int(value) for value in ids])
+        batches = batches.order_by("-created_at", "-id")
+        view = request.query_params.get("view")
+        overview = view == "overview"
+        if overview:
+            batches = batches.values(
+                "id", "created_at", "status", "message_count"
+            )
+        else:
+            batches = batches.select_related("source")
+            if view != "sync":
+                batches = batches.prefetch_related("items")
         paginator = PageNumberPagination()
         paginator.page_size = 25
         paginator.page_size_query_param = "page_size"
         paginator.max_page_size = 100
         page = paginator.paginate_queryset(batches, request, view=self)
-        conversation_counts = _conversation_counts(page)
-        image_counts = _image_counts(page)
-        analysis_summaries = _analysis_summaries(page)
-        for batch in page:
-            batch.conversation_count = conversation_counts.get(batch.pk, 0)
-            batch.image_count = image_counts.get(batch.pk, 0)
-            batch.analysis_summary = analysis_summaries.get(batch.pk)
-        data = UploadBatchSerializer(page, many=True).data
+        if overview:
+            data = page
+        else:
+            conversation_counts = _conversation_counts(page)
+            image_counts = _image_counts(page)
+            analysis_summaries = _analysis_summaries(page)
+            for batch in page:
+                batch.conversation_count = conversation_counts.get(
+                    batch.pk, 0
+                )
+                batch.image_count = image_counts.get(batch.pk, 0)
+                batch.analysis_summary = analysis_summaries.get(batch.pk)
+            serializer = (
+                UploadBatchSyncSerializer
+                if view == "sync"
+                else UploadBatchSerializer
+            )
+            data = serializer(page, many=True).data
         if takeover:
             audit_space_action(
                 actor=request.user,

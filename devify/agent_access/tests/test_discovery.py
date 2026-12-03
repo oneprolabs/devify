@@ -81,8 +81,11 @@ def test_downloaded_skill_defaults_to_chat_todos(settings):
     )
     assert response.status_code == 200
     text = response.content.decode("utf-8")
-    assert "「查待办事件」, directly query chat" in text
-    assert "当前云端 Skill 不支持查询邮件待办" in text
+    assert "「查待办事件」" in text
+    assert "「查事件」" in text
+    assert "belongs to the desktop Skill" in text
+    assert "search_email" not in text
+    assert "get_email" not in text
 
 
 @pytest.mark.parametrize("revision", ["", "../main", "a" * 40])
@@ -110,8 +113,12 @@ def test_local_setup_guide_uses_native_mcp(settings):
     response = client.get(path)
     assert response.status_code == 200
     assert b"Streamable HTTP" in response.content
-    assert b"brief confirmation" in response.content
-    assert b"sample results, page size" in response.content
+    assert b"scopes returned by `list_spaces`" in response.content
+    assert b"`events:read` means events and evidence" in response.content
+    assert b"granted to this connection" in response.content
+    assert b"page size, and the internal MCP configuration key" in (
+        response.content
+    )
     assert b"[mcp_servers.aimychats-cloud-direct]" in response.content
     assert b"[mcp_servers.aimychats-cloud]" not in response.content
     assert b"install.py" not in response.content

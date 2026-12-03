@@ -160,7 +160,10 @@ def report_info(row):
 def list_reports(
     space_id: UUID, page: Page = 1, page_size: PageSize = 25
 ) -> dict:
-    """List already generated Devify reports, including partial results."""
+    """List existing Devify reports, including partial results.
+
+    Use for requests to find a previous report. This does not generate one.
+    """
     space, _ = require_space(space_id, "reports:read")
     return paged(
         generated_reports(space).defer("body", "content", "snapshot_ref"),

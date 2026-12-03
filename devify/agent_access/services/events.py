@@ -66,7 +66,10 @@ def list_events(
     page: Page = 1,
     page_size: PageSize = 25,
 ) -> dict:
-    """Find events by keyword, conversation, status and last-activity time."""
+    """Find existing Devify events by keyword, conversation and status.
+
+    Use for event lookup and filter by last-activity time when requested.
+    """
     space, _ = require_space(space_id, "events:read")
     events = filter_event_status(
         Event.objects.filter(space=space), None if status == "all" else status

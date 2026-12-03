@@ -38,6 +38,34 @@ def exchange(code):
     )
 
 
+def test_new_prompt_grants_only_chat_data(access):  # noqa: F811
+    client, user, space, _ = access
+    scopes = ["todos:read", "reports:read", "events:read"]
+    assert issue(client, user, space, ["email:read"]).status_code == 400
+    issued = issue(client, user, space, scopes)
+    assert issued.status_code == 201
+    token = exchange(issued.json()["data"]["code"]).json()["data"][
+        "access_token"
+    ]
+    names = {
+        tool["name"] for tool in rpc(client, token).json()["result"]["tools"]
+    }
+    assert names == {
+        "list_spaces",
+        "list_todos",
+        "list_reports",
+        "get_report",
+        "list_events",
+        "get_event",
+    }
+    assert not call(client, token, "list_events", space_id=str(space.pk))[
+        "isError"
+    ]
+    assert call(
+        client, token, "search_email", space_id=str(space.pk), query="test"
+    )["isError"]
+
+
 def test_native_code_expiration_and_revocation(access):  # noqa: F811
     client, user, space, _ = access
     expired = issue(client, user, space).json()["data"]

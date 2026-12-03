@@ -1,7 +1,7 @@
 {
   "agentAccess": {
     "title": "智能体集成",
-    "description": "在智能体中只读查询聊天待办、报告、邮件和事件。",
+    "description": "在智能体中只读查询聊天待办、已有报告和事件证据。",
     "unavailable": "此 Devify 服务尚未启用云端集成。",
     "codeExpiry": "一次性连接码有效至 {date}。",
     "copy": "复制安装提示词",
@@ -9,7 +9,7 @@
     "instructions": "安装说明",
     "installHelp": "复制这段提示词给智能体，连接码会由智能体自动兑换。",
     "skillName": "aimychats-cloud",
-    "installPrompt": "按官方指引 {setupUrl} 为当前智能体安装 aimychats-cloud。Skill 文件：{skillUrl}。Devify MCP 地址：{mcpUrl}。如果当前客户端是 WorkBuddy，按指引配置自定义 MCP 并在客户端内完成所需确认。准备好私有配置后，用客户端已有的 HTTP 和本机配置能力向 {exchangeUrl} 发送 JSON POST，字段 code 填一次性连接码 {code}。把返回的凭据直接存进当前客户端的本机 MCP 设置，勿在回复中显示。完成后调用 list_spaces 和一次最小范围的授权查询验证。若连接码已失效，请让我重新生成提示词。验证成功后只回复「aimychats-cloud 已安装并连接成功」。",
+    "installPrompt": "按官方指引 {setupUrl} 为当前智能体安装 aimychats-cloud。Skill 文件：{skillUrl}。Devify MCP 地址：{mcpUrl}。如果当前客户端是 WorkBuddy，按指引配置自定义 MCP 并在客户端内完成所需确认。准备好私有配置后，用客户端已有的 HTTP 和本机配置能力向 {exchangeUrl} 发送 JSON POST，字段 code 填一次性连接码 {code}。把返回的凭据直接存进当前客户端的本机 MCP 设置，勿在回复中显示。完成后调用 list_spaces 和一次最小范围的授权查询验证。若连接码已失效，请让我重新生成提示词。验证成功后，用一句话确认 aimychats-cloud 已安装并连接成功，并依据 list_spaces 返回的权限列出此连接可只读查询的能力（聊天待办、已有报告、事件与证据中实际授权的项目）。省略验证过程、样例数据、分页参数和内部配置名。",
     "source": "官方 Skill 安装来源",
     "manage": "授权管理",
     "connectionCount": "{count} 个连接",

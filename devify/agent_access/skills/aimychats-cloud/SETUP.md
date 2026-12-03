@@ -26,13 +26,17 @@ the missing capability before redeeming the code.
    configuration as an `Authorization: Bearer` header. Prefer the client's
    credential store when supported. Keep the HTTP response and credential out
    of replies, logs, URLs, publicly tracked files and the Skill.
-4. Reload the connection if needed. Call `list_spaces` to confirm the
-   authorized space, then make one narrow authorized read. Report success
-   only after both calls succeed. Reply with a brief confirmation that
-   `aimychats-cloud` is installed and connected. Keep verification details,
-   sample results, page size, and the internal MCP configuration key out of
-   the reply. If the code expired or was already used and the connection
-   cannot be verified, ask for a fresh prompt.
+4. Reload the connection if needed. Use `list_spaces` to confirm the
+   authorized personal space and scopes, then make one narrow authorized
+   read. After both calls succeed, briefly confirm that `aimychats-cloud`
+   is installed and connected, and list the granted read-only capabilities
+   in the user's language. Use the scopes returned by `list_spaces`:
+   `todos:read` means chat to-dos, `reports:read` means existing reports,
+   and `events:read` means events and evidence. Mention only capabilities
+   granted to this connection. Omit verification details, sample results,
+   page size, and the internal MCP configuration key. If the code expired
+   or was already used and the connection cannot be verified, ask for a
+   fresh prompt.
 
 ## Client configuration
 

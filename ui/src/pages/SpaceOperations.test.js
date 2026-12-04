@@ -365,3 +365,52 @@ it('refreshes older active batches by ID and preserves expanded history', async 
     vi.useRealTimers()
   }
 })
+
+it('loads every sync record when more than one page arrives during polling', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const records = (count) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...uploads[1],
+      id: count - index
+    }))
+  let serverRows = records(75)
+  spacesApi.getUploads.mockImplementation((_space, { page, page_size }) => {
+    const start = (page - 1) * page_size
+    const end = start + page_size
+    return Promise.resolve({
+      data: {
+        data: {
+          list: serverRows.slice(start, end),
+          pagination: { next: end < serverRows.length ? 'next' : null }
+        }
+      }
+    })
+  })
+  const wrapper = mountPage()
+  const renderedRows = () => wrapper.findAll('.sync-row:not(.sync-head)')
+  const more = () =>
+    wrapper.findAll('button').find((button) => button.text() === '加载更多')
+  try {
+    await flushPromises()
+    await more().trigger('click')
+    await flushPromises()
+    serverRows = records(105)
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(renderedRows()).toHaveLength(80)
+    for (const count of [100, 105]) {
+      await more().trigger('click')
+      await flushPromises()
+      expect(renderedRows()).toHaveLength(count)
+    }
+    expect(more()).toBeUndefined()
+    const rows = renderedRows()
+    expect(rows).toHaveLength(105)
+    expect(rows.map((row) => Number(row.get('.task').text().slice(1)))).toEqual(
+      serverRows.map(({ id }) => id)
+    )
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})

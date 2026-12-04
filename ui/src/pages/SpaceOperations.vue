@@ -211,6 +211,20 @@ const visibleUploads = computed(() => {
 const UPLOAD_PAGE_SIZE = 25
 const hasMore = computed(() => Boolean(pagination.value?.next))
 
+async function getUploadPage(spaceId, page, signal) {
+  return unwrap(
+    await spacesApi.getUploads(
+      spaceId,
+      { view: 'sync', page_size: UPLOAD_PAGE_SIZE, page },
+      signal
+    )
+  )
+}
+
+function uploadRows(data) {
+  return Array.isArray(data) ? data : data.list || []
+}
+
 async function load({ append = false } = {}) {
   if (loading.value) return
   requests.cancel('refresh')
@@ -218,24 +232,20 @@ async function load({ append = false } = {}) {
   const signal = requests.start('uploads')
   loading.value = true
   error.value = ''
-  const nextPage = append ? page.value + 1 : 1
+  let nextPage = append ? page.value : 0
   try {
-    const response = await spacesApi.getUploads(
-      props.spaceId,
-      {
-        view: 'sync',
-        page_size: UPLOAD_PAGE_SIZE,
-        page: nextPage
-      },
-      signal
-    )
-    if (signal.aborted) return
-    const data = unwrap(response)
-    const rows = Array.isArray(data) ? data : data.list || []
     const known = new Set(uploads.value.map((row) => row.id))
-    uploads.value = append
-      ? [...uploads.value, ...rows.filter((row) => !known.has(row.id))]
-      : rows
+    let data
+    let newRows
+    // New records can shift an entire page past the saved page number.
+    do {
+      nextPage++
+      data = await getUploadPage(props.spaceId, nextPage, signal)
+      if (signal.aborted) return
+      const rows = uploadRows(data)
+      newRows = append ? rows.filter((row) => !known.has(row.id)) : rows
+    } while (append && !newRows.length && data.pagination?.next)
+    uploads.value = append ? [...uploads.value, ...newRows] : newRows
     pagination.value = data.pagination || null
     page.value = nextPage
     if (!append) expanded.value = null
@@ -263,26 +273,39 @@ async function loadDevices() {
   }
 }
 
+async function collectRefreshedRows(spaceId, firstPage, signal) {
+  let data = firstPage
+  let rows = uploadRows(data)
+  const refreshed = new Map(rows.map((row) => [row.id, row]))
+  if (page.value === 1) return refreshed
+
+  // When new records fill the first page, fetch through to our existing history
+  // before merging, so records between the new head and history stay visible.
+  const known = new Set(uploads.value.map((row) => row.id))
+  for (
+    let nextPage = 2;
+    data.pagination?.next && !rows.some((row) => known.has(row.id));
+    nextPage++
+  ) {
+    data = await getUploadPage(spaceId, nextPage, signal)
+    if (signal.aborted) return refreshed
+    rows = uploadRows(data)
+    for (const row of rows) refreshed.set(row.id, row)
+  }
+  return refreshed
+}
+
 async function refreshUploads() {
   if (loading.value || refreshing.value) return
   const spaceId = props.spaceId
   const signal = requests.start('refresh')
   refreshing.value = true
   try {
-    const latest = unwrap(
-      await spacesApi.getUploads(
-        spaceId,
-        {
-          view: 'sync',
-          page_size: UPLOAD_PAGE_SIZE,
-          page: 1
-        },
-        signal
-      )
-    )
+    const latest = await getUploadPage(spaceId, 1, signal)
     if (signal.aborted) return
-    const latestRows = Array.isArray(latest) ? latest : latest.list || []
-    const existing = new Map(latestRows.map((row) => [row.id, row]))
+    const existing = await collectRefreshedRows(spaceId, latest, signal)
+    if (signal.aborted) return
+    const latestRows = [...existing.values()]
     const activeIds = uploads.value
       .filter(
         (row) =>

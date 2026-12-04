@@ -340,6 +340,7 @@ const props = defineProps({
   hasMore: Boolean,
   loadingMore: Boolean,
   remoteFilters: Boolean,
+  remoteFilter: { type: Object, default: () => ({}) },
   filteredTotal: { type: Number, default: null }
 })
 const emit = defineEmits([
@@ -354,22 +355,33 @@ const emit = defineEmits([
   'filter-change'
 ])
 
-const search = ref('')
-const activeFilter = ref('all')
+const localFilter = ref({})
+const currentFilter = computed(() =>
+  props.remoteFilters ? props.remoteFilter : localFilter.value
+)
+const updateFilter = (changes) => {
+  const { q, status } = { ...currentFilter.value, ...changes }
+  const filter = { ...(q && { q }), ...(status && { status }) }
+  if (props.remoteFilters) emit('filter-change', filter)
+  else localFilter.value = filter
+}
+const search = computed({
+  get: () => currentFilter.value.q || '',
+  set: (q) => updateFilter({ q })
+})
+const activeFilter = computed({
+  get: () =>
+    currentFilter.value.status === 'unfinished'
+      ? 'open'
+      : currentFilter.value.status || 'all',
+  set: (value) =>
+    updateFilter({ status: { open: 'unfinished', done: 'done' }[value] })
+})
 const mobileDetail = ref(false)
 const tags = ref([])
 const tagsLoading = ref(false)
 const requests = usePageRequests()
 let tagsLoaded = false
-watch([search, activeFilter], () => {
-  if (props.remoteFilters)
-    emit('filter-change', {
-      ...(search.value && { q: search.value }),
-      ...(activeFilter.value !== 'all' && {
-        status: activeFilter.value === 'open' ? 'unfinished' : 'done'
-      })
-    })
-})
 const tagToAdd = ref('')
 const followup = ref('')
 const summaryExpanded = ref(false)
@@ -529,8 +541,7 @@ watch([() => props.spaceId, () => props.selected?.id], () => {
 watch(
   () => props.spaceId,
   () => {
-    search.value = ''
-    activeFilter.value = 'all'
+    localFilter.value = {}
     mobileDetail.value = false
     requests.cancelAll()
     tags.value = []

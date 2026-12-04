@@ -115,7 +115,7 @@ api.interceptors.request.use(
     }
     config._authSession = session
     const token = localStorage.getItem('access_token')
-    if (token) {
+    if (token && config.url !== '/v1/auth/login') {
       config.headers.Authorization = `Bearer ${token}`
     }
 

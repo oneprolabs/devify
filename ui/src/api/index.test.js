@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi } from 'vitest'
 import { AxiosError } from 'axios'
+import { authApi } from './auth'
 import { billingApi } from './billing'
 import { relayApi } from './relay'
 import { settingsApi } from './settings'
@@ -30,6 +31,20 @@ describe('login redirect', () => {
       })
     ).toBe('')
   })
+})
+
+it('sends password login without the previous access token', async () => {
+  const originalAdapter = api.defaults.adapter
+  const adapter = vi.fn().mockResolvedValue({ status: 200 })
+  api.defaults.adapter = adapter
+  localStorage.setItem('access_token', 'expired')
+  try {
+    await authApi.login({ username: 'test-user', password: 'test-password' })
+    expect(adapter.mock.calls[0][0].headers.has('Authorization')).toBe(false)
+  } finally {
+    api.defaults.adapter = originalAdapter
+    localStorage.removeItem('access_token')
+  }
 })
 
 it('keeps credentials when refreshing an expired session times out', async () => {

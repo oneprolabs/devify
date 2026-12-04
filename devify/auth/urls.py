@@ -34,6 +34,8 @@ from accounts.views.desktop_session import (
 
 
 class CustomLoginView(LoginView):
+    # Validate the submitted credentials even if the client sends a stale JWT.
+    authentication_classes = []
     permission_classes = [AllowAny]
 
 

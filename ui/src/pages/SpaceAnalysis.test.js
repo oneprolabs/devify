@@ -3,6 +3,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import SpaceAnalysis from './SpaceAnalysis.vue'
 import EventWorkspace from '@/components/spaces/EventWorkspace.vue'
+import NoteWorkspace from '@/components/spaces/NoteWorkspace.vue'
 import ReportWorkspace from '@/components/spaces/ReportWorkspace.vue'
 import { spacesApi } from '@/api/spaces'
 
@@ -22,6 +23,7 @@ vi.mock('@/api/spaces', () => ({
   spacesApi: {
     getSpaces: vi.fn(),
     getEvents: vi.fn(),
+    getNotes: vi.fn(),
     getReports: vi.fn(),
     getEvent: vi.fn()
   }
@@ -32,6 +34,7 @@ beforeEach(() => {
   route.query = {}
   spacesApi.getSpaces.mockResolvedValue({ data: [] })
   spacesApi.getEvents.mockResolvedValue({ data: { list: [] } })
+  spacesApi.getNotes.mockResolvedValue({ data: { list: [] } })
   spacesApi.getReports.mockResolvedValue({ data: { list: [] } })
 })
 
@@ -109,4 +112,48 @@ it('uses the server page number when loading further events', async () => {
     expect.any(AbortSignal)
   )
   wrapper.unmount()
+})
+
+it('keeps the visible search and status aligned with the request after returning from notes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const wrapper = shallowMount(SpaceAnalysis, {
+    props: { spaceId: '3' },
+    global: {
+      renderStubDefaultSlot: true,
+      stubs: { EventWorkspace: false, RouterLink: true }
+    }
+  })
+  try {
+    await flushPromises()
+    const eventList = () => wrapper.getComponent(EventWorkspace)
+    const search = () => eventList().get('input[type="search"]')
+    const completed = () =>
+      eventList()
+        .findAll('[aria-label="事件状态筛选"] button')
+        .find((button) => button.text() === '已完成')
+
+    await search().setValue('巡检')
+    await completed().trigger('click')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    const request = ['3', { q: '巡检', status: 'done', page_size: 25 }]
+    expect(spacesApi.getEvents).toHaveBeenLastCalledWith(
+      ...request,
+      expect.any(AbortSignal)
+    )
+
+    eventList().vm.$emit('show-notes')
+    await flushPromises()
+    wrapper.getComponent(NoteWorkspace).vm.$emit('back-events')
+    await flushPromises()
+    expect(spacesApi.getEvents).toHaveBeenLastCalledWith(
+      ...request,
+      expect.any(AbortSignal)
+    )
+    expect(search().element.value).toBe('巡检')
+    expect(completed().attributes('aria-pressed')).toBe('true')
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
 })

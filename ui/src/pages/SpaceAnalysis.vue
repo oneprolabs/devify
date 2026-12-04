@@ -21,6 +21,7 @@
             :space-id="spaceId"
             :events="items.events"
             :remote-filters="true"
+            :remote-filter="eventFilter"
             :filtered-total="eventTotal"
             @filter-change="setEventFilter"
             :selected="selected"

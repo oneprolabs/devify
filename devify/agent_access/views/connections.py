@@ -18,6 +18,7 @@ from agent_access.views.oauth import SKILL_FILE, public_origin, resource_url
 
 
 class IssueConnection(serializers.Serializer):
+    direct_token = serializers.BooleanField(default=False)
     space_id = serializers.UUIDField()
     scopes = serializers.ListField(
         child=serializers.ChoiceField(connections.DIRECT_SCOPES),
@@ -45,6 +46,7 @@ class ConnectionsView(APIView):
             scopes=list(dict.fromkeys(args["scopes"])),
             days=args["days"],
             kind=args["client"],
+            direct_token=args["direct_token"],
         )
         if result is None:
             return Response(

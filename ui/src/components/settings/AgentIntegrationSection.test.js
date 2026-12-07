@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN.json'
@@ -9,6 +9,28 @@ import AgentIntegrationSection from './AgentIntegrationSection.vue'
 vi.mock('@/api/index', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
 }))
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+async function chooseValidity(page, label) {
+  await page.get('button[aria-label^="凭据有效期"]').trigger('click')
+  const options = document.body.querySelectorAll(
+    '[data-filter-select-menu] button'
+  )
+  expect(Array.from(options, (option) => option.textContent.trim())).toEqual([
+    '7 天',
+    '30 天',
+    '90 天',
+    '永不过期'
+  ])
+  Array.from(options)
+    .find((option) => option.textContent.trim() === label)
+    .click()
+  await flushPromises()
+}
 
 it('uses the current personal space and the advertised read-only permissions', async () => {
   const info = {
@@ -34,8 +56,7 @@ it('uses the current personal space and the advertised read-only permissions', a
   vi.spyOn(agentAccess, 'integration').mockResolvedValue(info)
   const issue = vi.spyOn(agentAccess, 'issue').mockResolvedValue({
     id: 1,
-    code: 'single-use-code',
-    code_expires_at: '2026-12-01T18:05:00Z',
+    access_token: 'direct-test-token',
     expires_at: '2026-12-31T10:00:00Z'
   })
   const i18n = createI18n({
@@ -69,34 +90,56 @@ it('uses the current personal space and the advertised read-only permissions', a
   expect(connections.element.style.display).toBe('none')
   await disclosure.trigger('click')
   expect(page.find('input[type=checkbox]').exists()).toBe(false)
-  expect(page.findAll('form select')).toHaveLength(1)
+  expect(page.findAll('form select')).toHaveLength(0)
   expect(page.findAll('form button')).toHaveLength(1)
-  expect(page.get('button[type=submit]').text()).toBe('生成连接提示词')
+  expect(page.get('button[type=submit]').text()).toBe('生成并复制凭据')
+  expect(page.find('code').exists()).toBe(false)
+  vi.stubGlobal('ClipboardItem', undefined)
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   await page.get('form').trigger('submit')
   await flushPromises()
   expect(issue).toHaveBeenCalledWith({
     space_id: 'personal',
     days: 30,
     scopes: ['todos:read', 'reports:read', 'events:read'],
-    client: 'native'
+    client: 'native',
+    direct_token: true
   })
-  const prompt = page.get('textarea').element.value
-  expect(prompt).toContain(info.setup_url)
-  expect(prompt).toContain(info.setup_skill_url)
-  expect(prompt).toContain(info.mcp_url)
-  expect(prompt).toContain(info.exchange_url)
-  expect(prompt).toContain('single-use-code')
-  expect(prompt).not.toMatch(/install\.py|Python|Node\.js/i)
-  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
-  await page
-    .findAll('button')
-    .find((node) => node.text() === zhCN.agentAccess.copy)
-    .trigger('click')
-  expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
-  expect(page.text()).not.toContain('复制连接凭据')
-  expect(page.text()).not.toContain('已连接')
-  await page.get('select').setValue(7)
-  expect(page.find('textarea').exists()).toBe(false)
+  expect(copy).toHaveBeenCalledExactlyOnceWith('direct-test-token')
+  expect(page.get('code').text()).toBe(
+    "npx '@oneprolabs/aimychats-cloud@^0.1.1' install --url http://127.0.0.1:18080 --direct"
+  )
+  expect(page.text()).not.toContain('direct-test-token')
+  expect(page.get('button[type=submit]').text()).toBe('凭据已复制')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(issue).toHaveBeenCalledOnce()
+
+  await chooseValidity(page, '永不过期')
+  expect(page.find('code').exists()).toBe(false)
+  issue.mockResolvedValueOnce({
+    id: 5,
+    access_token: 'manual-copy-token',
+    expires_at: null
+  })
+  copy.mockRejectedValueOnce(new Error('Clipboard denied'))
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(issue).toHaveBeenLastCalledWith(expect.objectContaining({ days: 0 }))
+  expect(page.get('[role="alert"]').text()).toBe(zhCN.agentAccess.copyError)
+  expect(page.get('input[type=password]').element.value).toBe(
+    'manual-copy-token'
+  )
+  expect(page.text()).not.toContain('manual-copy-token')
+
+  await chooseValidity(page, '90 天')
+  issue.mockRejectedValueOnce(new Error('Issuance failed'))
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('[role="alert"]').text()).toBe(zhCN.agentAccess.generateError)
+  expect(page.find('code').exists()).toBe(false)
+  expect(copy).toHaveBeenCalledTimes(3)
+
   const integration = vi.mocked(agentAccess.integration)
   const revoke = vi.spyOn(agentAccess, 'revoke').mockResolvedValue()
   integration.mockResolvedValueOnce({ ...info, connections: [] })
@@ -117,10 +160,9 @@ it('uses the current personal space and the advertised read-only permissions', a
   await page.setProps({ spaceId: 'other-space' })
   expect(page.find('section').exists()).toBe(false)
   page.unmount()
-  vi.restoreAllMocks()
 })
 
-it('keeps a single prompt even when the backend advertises a WorkBuddy package', async () => {
+it('writes only the access token via the clipboard item path', async () => {
   vi.spyOn(agentAccess, 'integration').mockResolvedValue({
     enabled: true,
     workbuddy_url: 'https://app.aimychats.com/connector.zip',
@@ -141,8 +183,8 @@ it('keeps a single prompt even when the backend advertises a WorkBuddy package',
   })
   const issue = vi.spyOn(agentAccess, 'issue').mockResolvedValue({
     id: 4,
-    code: 'single-use-code',
-    code_expires_at: '2026-12-01T18:05:00Z'
+    access_token: 'another-test-token',
+    expires_at: null
   })
   const i18n = createI18n({
     legacy: false,
@@ -157,42 +199,38 @@ it('keeps a single prompt even when the backend advertises a WorkBuddy package',
     await flushPromises()
     expect(page.findAll('form button')).toHaveLength(1)
     expect(page.get('article').text()).toContain('WorkBuddy')
+    let clipboardData
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        constructor(data) {
+          clipboardData = data
+        }
+      }
+    )
+    const write = vi
+      .spyOn(navigator.clipboard, 'write')
+      .mockImplementation(async () => {
+        await clipboardData['text/plain']
+      })
     await page.get('form').trigger('submit')
     await flushPromises()
+    expect(write).toHaveBeenCalledOnce()
     expect(issue).toHaveBeenCalledWith(
       expect.objectContaining({ client: 'native' })
     )
-    const prompt = page.get('textarea').element.value
-    expect(page.get('header h3').text()).toBe('aimychats-cloud')
-    expect(prompt).toContain('确认 aimychats-cloud 已安装并连接成功')
-    expect(prompt).toContain('依据 list_spaces 返回的权限')
-    expect(prompt).toContain('聊天待办、已有报告、事件与证据')
-    expect(prompt).toContain('省略验证过程、样例数据、分页参数')
-    expect(prompt).not.toContain('aimychats-cloud-direct')
-    expect(prompt).toContain('WorkBuddy')
-    expect(prompt).toContain('single-use-code')
-    expect(prompt).toContain('https://app.aimychats.com/SETUP.md')
-    expect(prompt).toContain('https://app.aimychats.com/SKILL.md')
-    expect(prompt).toContain('https://app.aimychats.com/api/mcp')
-    expect(prompt).toContain('https://app.aimychats.com/connections/exchange')
-    expect(prompt).not.toMatch(/connector\.zip|install\.py|Python|Node\.js/i)
-    expect(page.findAll('textarea')).toHaveLength(1)
-    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
-    const copyButtons = page
-      .findAll('button')
-      .filter((button) => button.text().includes('复制'))
-    expect(copyButtons.map((button) => button.text())).toEqual([
-      zhCN.agentAccess.copy
-    ])
-    await copyButtons[0].trigger('click')
-    expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
+    const credential = await (await clipboardData['text/plain']).text()
+    expect(credential).toBe('another-test-token')
+    expect(page.get('code').text()).toBe(
+      "npx '@oneprolabs/aimychats-cloud@^0.1.1' install --direct"
+    )
+    expect(page.text()).not.toContain(credential)
   } finally {
     page.unmount()
-    vi.restoreAllMocks()
   }
 })
 
-it('does not start polling when issuance finishes after leaving settings', async () => {
+it('does not copy a credential when issuance finishes after leaving settings', async () => {
   const integration = vi.spyOn(agentAccess, 'integration').mockResolvedValue({
     enabled: true,
     personal_space: { id: 'personal', name: '我的空间' },
@@ -204,8 +242,8 @@ it('does not start polling when issuance finishes after leaving settings', async
       finishIssue = resolve
     })
   )
-  const timeout = vi.spyOn(globalThis, 'setTimeout')
-  const interval = vi.spyOn(globalThis, 'setInterval')
+  vi.stubGlobal('ClipboardItem', undefined)
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const i18n = createI18n({
     legacy: false,
     locale: 'zh-CN',
@@ -222,14 +260,89 @@ it('does not start polling when issuance finishes after leaving settings', async
     page.unmount()
     finishIssue({
       id: 4,
-      code: 'single-use-code',
-      code_expires_at: '2026-12-31T10:05:00Z',
+      access_token: 'late-credential',
       expires_at: '2027-01-30T10:00:00Z'
     })
     await flushPromises()
-    expect(timeout.mock.calls.some(([, delay]) => delay === 4000)).toBe(false)
-    expect(interval.mock.calls.some(([, delay]) => delay === 4000)).toBe(false)
+    expect(copy).not.toHaveBeenCalled()
   } finally {
-    vi.restoreAllMocks()
+    page.unmount()
   }
+})
+
+it('copies the generated prompt and clears it when the authorization is revoked', async () => {
+  const info = {
+    enabled: true,
+    mcp_url: 'http://127.0.0.1:18080/api/mcp',
+    personal_space: { id: 'personal', name: '我的空间' },
+    connections: []
+  }
+  const integration = vi
+    .spyOn(agentAccess, 'integration')
+    .mockResolvedValue(info)
+  const revoke = vi.spyOn(agentAccess, 'revoke').mockResolvedValue()
+  const issue = vi.spyOn(agentAccess, 'issue').mockResolvedValue({
+    id: 8,
+    code: 'example-one-time-code',
+    code_expires_at: '2026-12-07T11:45:00+08:00',
+    expires_at: '2027-01-06T11:40:00+08:00'
+  })
+  vi.stubGlobal('ClipboardItem', undefined)
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  const page = mount(AgentIntegrationSection, {
+    props: { spaceId: 'personal' },
+    global: {
+      plugins: [
+        createI18n({
+          legacy: false,
+          locale: 'zh-CN',
+          messages: { 'zh-CN': zhCN }
+        })
+      ]
+    }
+  })
+  await flushPromises()
+  expect(page.find('pre').exists()).toBe(false)
+  expect(page.get('details').element.open).toBe(false)
+  integration.mockResolvedValueOnce({
+    ...info,
+    connections: [
+      {
+        id: 8,
+        client_name: 'Remote MCP',
+        state: 'pending',
+        scopes: ['events:read'],
+        spaces: [{ name: '我的空间' }]
+      }
+    ]
+  })
+  await page.get('[data-testid="generate-install-prompt"]').trigger('click')
+  await flushPromises()
+  const prompt = page.get('pre').element.textContent
+  expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
+  expect(prompt).toContain('本次连接的 Devify 服务 http://127.0.0.1:18080')
+  expect(prompt).toContain(
+    '/api/v1/agent-access/skills/aimychats-cloud/SETUP.md'
+  )
+  expect(prompt).toContain('使用当前客户端支持的方式')
+  expect(prompt).not.toMatch(/Codex|WorkBuddy|npx|终端|手动连接/)
+  expect(page.find('code').exists()).toBe(false)
+  expect(prompt).toContain('3. 一次性兑换码 example-one-time-code')
+  expect(prompt).toContain('兑换码有效至')
+  expect(prompt).not.toMatch(/connections\/exchange|JSON|POST/)
+  expect(issue).toHaveBeenCalledExactlyOnceWith({
+    space_id: 'personal',
+    days: 30,
+    scopes: ['todos:read', 'reports:read', 'events:read'],
+    client: 'native',
+    direct_token: false
+  })
+  await page
+    .get('button[aria-controls="agent-access-connections"]')
+    .trigger('click')
+  await page.get('#agent-access-connections article button').trigger('click')
+  await flushPromises()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(8)
+  expect(page.find('pre').exists()).toBe(false)
+  page.unmount()
 })

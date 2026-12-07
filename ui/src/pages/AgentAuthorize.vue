@@ -36,8 +36,24 @@
         >
           {{ t('agentAccess.returningToCodex') }}
         </p>
+        <iframe
+          v-if="callbackUrl"
+          :src="callbackUrl"
+          title="Codex"
+          sandbox
+          referrerpolicy="no-referrer"
+          hidden
+        />
+        <a
+          v-if="callbackUrl && showCallbackHelp"
+          :href="callbackUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-sm font-medium text-accent underline"
+          >{{ t('agentAccess.manualCallback') }}</a
+        >
         <form
-          v-else-if="consent && !consent.reuse"
+          v-if="!forwarding && consent && !consent.reuse"
           class="space-y-5"
           @submit.prevent="approve"
         >
@@ -111,28 +127,70 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { agentAccess } from '@/api/agentAccess'
 
 const { t } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const request =
   typeof route.query.request === 'string' ? route.query.request : ''
 const consent = ref(null)
 const loading = ref(true)
 const forwarding = ref(false)
 const error = ref('')
+const callbackUrl = ref('')
+const showCallbackHelp = ref(false)
+let timer
+let active = true
+
+async function checkCompletion(receipt, startedAt = Date.now()) {
+  try {
+    const completed = await agentAccess.completion(receipt)
+    if (!active) return
+    if (completed) {
+      callbackUrl.value = ''
+      await router.replace({
+        name: 'SpaceSettings',
+        params: { spaceId: consent.value.space.id }
+      })
+      return
+    }
+    const elapsed = Date.now() - startedAt
+    showCallbackHelp.value = elapsed >= 2500
+    if (elapsed < 55000) {
+      timer = setTimeout(() => checkCompletion(receipt, startedAt), 1000)
+      return
+    }
+  } catch {
+    if (!active) return
+  }
+  callbackUrl.value = ''
+  forwarding.value = false
+  if (consent.value) consent.value.reuse = false
+  error.value = t('agentAccess.consentError')
+}
 
 async function decide(decision) {
   loading.value = true
   error.value = ''
   try {
-    const { redirect_url } = await agentAccess.decide(request, decision)
+    const { redirect_url, completion } = await agentAccess.decide(
+      request,
+      decision
+    )
+    if (!active) return
     forwarding.value = true
-    window.location.replace(redirect_url)
+    if (!completion) {
+      window.location.replace(redirect_url)
+      return
+    }
+    showCallbackHelp.value = false
+    callbackUrl.value = redirect_url
+    await checkCompletion(completion)
   } catch (err) {
     forwarding.value = false
     if (err.response?.status === 409 && consent.value)
@@ -164,4 +222,8 @@ async function load() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+  active = false
+  clearTimeout(timer)
+})
 </script>

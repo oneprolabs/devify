@@ -4,12 +4,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { agentAccess } from '@/api/agentAccess'
 import AgentAuthorize from './AgentAuthorize.vue'
 
+const { replaceRoute } = vi.hoisted(() => ({ replaceRoute: vi.fn() }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: { request: 'signed-request' } })
+  useRoute: () => ({ query: { request: 'signed-request' } }),
+  useRouter: () => ({ replace: replaceRoute })
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('@/api/agentAccess', () => ({
-  agentAccess: { consent: vi.fn(), decide: vi.fn() }
+  agentAccess: { consent: vi.fn(), decide: vi.fn(), completion: vi.fn() }
 }))
 
 const payload = {
@@ -44,7 +46,7 @@ describe('Codex consent', () => {
     page.unmount()
   })
 
-  it('automatically sends the browser to the Codex callback after consent', async () => {
+  it('uses top-level navigation for an older server response', async () => {
     const callback = 'http://127.0.0.1:55222/callback?code=one-time-code'
     const replace = vi
       .spyOn(window.location, 'replace')
@@ -60,6 +62,40 @@ describe('Codex consent', () => {
     expect(page.find('a').exists()).toBe(false)
     page.unmount()
     replace.mockRestore()
+  })
+
+  it('returns to device settings only after the callback code is exchanged', async () => {
+    vi.useFakeTimers()
+    const callback = 'http://127.0.0.1:55222/callback?code=one-time-code'
+    agentAccess.consent.mockResolvedValue(payload)
+    agentAccess.decide.mockResolvedValue({
+      redirect_url: callback,
+      completion: 'signed-completion'
+    })
+    agentAccess.completion
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+    const page = mount(AgentAuthorize)
+    try {
+      await flushPromises()
+      await page.get('form').trigger('submit')
+      await flushPromises()
+      expect(page.get('iframe').attributes('src')).toBe(callback)
+      expect(page.get('iframe').attributes('referrerpolicy')).toBe(
+        'no-referrer'
+      )
+      expect(replaceRoute).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(agentAccess.completion).toHaveBeenCalledWith('signed-completion')
+      expect(replaceRoute).toHaveBeenCalledWith({
+        name: 'SpaceSettings',
+        params: { spaceId: 'space-1' }
+      })
+      expect(page.find('iframe').exists()).toBe(false)
+    } finally {
+      page.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('does not offer approval without a personal space', async () => {

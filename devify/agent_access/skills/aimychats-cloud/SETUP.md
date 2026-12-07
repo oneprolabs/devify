@@ -1,42 +1,143 @@
 # Install the AIMyChats Cloud Skill
 
-Use the current client's file, HTTP, and remote MCP features. The
-installation prompt supplies the Skill URL, the Devify MCP URL, the code
-exchange URL, and a short-lived, single-use connection code. No additional
-runtime or installer is required. Use only tools already available to the
-client. If it lacks file, HTTP, or private MCP configuration access, explain
-the missing capability before redeeming the code.
+The Devify origin defaults to `https://app.aimychats.com`. For self-hosted
+or development instances, pass `--url` with the Devify origin.
+Use HTTPS or loopback HTTP. The MCP endpoint is that origin plus `/api/mcp`.
 
-1. Fetch the supplied `SKILL.md` and save it as
-   `aimychats-cloud/SKILL.md` under the current client's personal Skill
-   directory. Use the file as supplied and preserve other installed Skills.
-2. Locate the current client's private MCP settings before redeeming the code.
-   Configure a remote `aimychats-cloud-direct` server using Streamable HTTP
-   and the exact MCP URL in the prompt. Preserve the existing
-   `aimychats-cloud` entry, including OAuth, even if its URL is identical.
-   If `aimychats-cloud-direct` already points to another URL, ask before
-   changing it.
-3. Send a JSON POST to the exchange URL from the prompt, with a single
-   `code` field containing the provided code. Check that the exchange URL
-   and the MCP URL have the same origin. Send the code only in the request
-   body and do not follow a redirect when sending it. Use a built-in HTTP tool or an operating-system HTTP command already
-   available. If the response must be saved to a temporary file, restrict it
-   to the current user and delete it after configuring the connection.
-   Read `data.access_token` and apply it directly in the client's private
-   configuration as an `Authorization: Bearer` header. Prefer the client's
-   credential store when supported. Keep the HTTP response and credential out
-   of replies, logs, URLs, publicly tracked files and the Skill.
-4. Reload the connection if needed. Use `list_spaces` to confirm the
-   authorized personal space and scopes, then make one narrow authorized
-   read. After both calls succeed, briefly confirm that `aimychats-cloud`
-   is installed and connected, and list the granted read-only capabilities
-   in the user's language. Use the scopes returned by `list_spaces`:
-   `todos:read` means chat to-dos, `reports:read` means existing reports,
-   and `events:read` means events and evidence. Mention only capabilities
-   granted to this connection. Omit verification details, sample results,
-   page size, and the internal MCP configuration key. If the code expired
-   or was already used and the connection cannot be verified, ask for a
-   fresh prompt.
+## Connect the current client
+
+First check whether the target client already has a working AIMyChats
+connection for this Devify origin. Reuse it if authorized. For a new connection, choose the
+setup route by how installation was started.
+
+### Installation prompt with a one-time code
+
+If the Devify prompt includes a one-time connection code, use that code
+before considering terminal OAuth. Verify the supplied origin is the
+intended Devify server. POST the code as the JSON `code` field to
+`/api/v1/agent-access/connections/exchange` on that origin, with redirects
+disabled. Save the returned `data.access_token` only in the current
+client's private MCP configuration using the native setup below. Use the
+`aimychats-cloud-direct` connection for the redeemed credential and verify
+it with `list_spaces` and one minimal authorized read.
+
+Complete the connection without browser authorization. If the code has
+expired or been used, request a fresh prompt from Devify. Never echo a code
+or access token in the reply or place one in shell arguments.
+
+### Terminal install with Codex native OAuth
+
+Devify provides a pre-registered public OAuth client for Codex. Use its
+client ID `devify-codex`. Discovering the server URL alone would make
+Codex attempt dynamic client registration, which Devify does not require
+for this integration.
+
+For a new Codex connection, run the command below with the actual Devify
+MCP URL (the supplied origin plus `/api/mcp`).
+
+```sh
+codex mcp add aimychats-cloud --url '<Devify MCP URL>' --oauth-client-id devify-codex
+```
+
+If the target Codex configuration already contains an `aimychats-cloud`
+entry pointing at the same URL but awaiting login, preserve that entry,
+set `oauth.client_id = "devify-codex"` in its TOML table if missing, and
+run `codex mcp login aimychats-cloud`. Leave other servers and different
+origins untouched. Ask the user to confirm in the browser if prompted.
+
+Install the Skill file from the matching official release or the supplied
+Devify installation source. Verify the connection with `list_spaces` and
+one minimal authorized read before confirming installation and access.
+
+The npm installer automates this pathway starting with version 0.1.1.
+Check that this version or a compatible newer version is published
+before running the npm installer. If only an older version is available,
+use the native Codex steps above.
+
+Other clients can use their native MCP setup below with an existing
+authorized connection or a privately supplied access token. Explicit
+configuration paths, `--api-key` and legacy `--connection-code` continue
+to select the installer’s existing credential-based paths.
+
+## Install with an access token
+
+1. In Devify's agent integration settings, choose the credential validity
+   and generate and copy an access token. Keep it out of chats and logs.
+2. Run `npx @oneprolabs/aimychats-cloud install --direct`. Enter the client's personal
+   Skill directory, private MCP settings path and format, then paste the
+   token into the hidden terminal prompt. Use absolute paths or paths
+   starting with `~/`.
+3. The installer verifies access and saves the Skill and private MCP
+   settings. Reopen or reload the connection in the client. Use
+   `--no-auth` for a Skill-only install. For prompts containing a
+   one-time connection code, use `--connection-code` with private input.
+
+### Specify paths for non-interactive installation
+
+```sh
+npx @oneprolabs/aimychats-cloud install \
+  --skill-dir '<personal Skill directory>' \
+  --mcp-config '<private MCP configuration file>' \
+  --mcp-format '<configuration format>'
+```
+
+Supply the access token through private standard input. Use
+`--api-key '<access token>'` only where command arguments are private.
+
+Choose the format used by your client's MCP settings.
+
+| Format | MCP configuration |
+| --- | --- |
+| `toml` | TOML `mcp_servers` table with `url` and `http_headers` |
+| `json-http` | JSON `mcpServers` map with `type: "http"`, `url`, and `headers` |
+| `json-streamable` | JSON `mcpServers` map with `type: "streamableHttp"`, `url`, and `headers` |
+| `json-url` | JSON `mcpServers` map with `url` and `headers`, with no transport field |
+
+Use native setup if the client manages its connections through an editor,
+a credential store, or another configuration format.
+
+## Native path
+
+1. Confirm that the current client can reach Devify and configure private
+   Streamable HTTP settings. Loopback addresses such as `127.0.0.1` only
+   reach the caller's network environment. A browser reaching local Devify
+   does not guarantee the agent can reach it. Use the origin associated
+   with the credential.
+2. Fetch the released Skill as described under “Skill files and updates”.
+   Save it to the current client's personal Skill directory as
+   `aimychats-cloud/SKILL.md`. Keep other Skills and existing MCP entries.
+   For the new connection, use the server name `aimychats-cloud-direct`.
+   Ask before replacing an existing entry on a different origin.
+3. Paste the access token directly into private MCP settings as an
+   `Authorization: Bearer` header. When given a one-time connection code,
+   first send a JSON POST with a `code` field to
+   `/api/v1/agent-access/connections/exchange` on the same origin without
+   following redirects. Save the returned `data.access_token` privately.
+4. Reload the client connection if needed. Call `list_spaces` and make one
+   narrow read in the single authorized personal space. After validation,
+   confirm the connection and list only the granted capabilities among
+   chat to-dos (`todos:read`), existing reports (`reports:read`), and
+   events and evidence (`events:read`). Omit verification steps, sample
+   data, pagination and internal configuration keys.
+
+## Skill files and updates
+
+Read `https://registry.npmjs.org/@oneprolabs%2Faimychats-cloud/latest` for
+the published version. Through the current client's HTTP tools, read
+`https://cdn.jsdelivr.net/npm/@oneprolabs/aimychats-cloud@<version>/SETUP.md`
+for this guide and the matching `SKILL.md` from the same version.
+Use that exact version, and verify the Skill name and metadata version before
+saving. If no npm release is available on first install, fetch the corresponding
+`SETUP.md` and `SKILL.md` under
+`/api/v1/agent-access/skills/aimychats-cloud/` from the Devify origin.
+An update check failure leaves any already installed Skill in place.
+
+When the user requests an update, read the installed Skill's metadata.version
+and compare it with the released version. Use
+`npx --yes @oneprolabs/aimychats-cloud@<version> update --skill-dir <path>`
+or replace the Skill file with the verified versioned download.
+Skip replacement if already current. No connection code or credentials are
+needed to update the Skill. Existing MCP settings and credentials are reused.
 
 ## Client configuration
 
@@ -46,7 +147,7 @@ the missing capability before redeeming the code.
 | Claude Code | `~/.claude/skills` | User-scope remote HTTP server in Claude Code's MCP configuration |
 | Cursor | `~/.cursor/skills` | User `~/.cursor/mcp.json` |
 | DeepSeek Harness | `$DSH_HOME/skills` (default `~/.dsh/skills`) | The current profile's MCP manager, transport `streamable-http` |
-| WorkBuddy desktop | Personal Skills in the current client | Connections → Custom Connectors → Configure MCP (user `~/.workbuddy/mcp.json`) |
+| WorkBuddy desktop | `~/.workbuddy/skills` | Connections → Custom Connectors → Configure MCP (user `~/.workbuddy/mcp.json`) |
 
 For Codex, the TOML entry uses the server URL and static header map:
 
@@ -64,12 +165,13 @@ manager. Use a credential reference when the profile supports one.
 
 ### WorkBuddy desktop
 
-Use the custom MCP configuration with the same connection code and exchange
-URL from the prompt. Confirm you can edit the current user's private MCP
-configuration before exchanging the code. Use HTTPS for production.
+Use WorkBuddy's custom connector editor and personal Skill installation.
+Both use the client's native capabilities. Use the MCP URL from the
+authorized Devify origin and save the access token in private MCP settings.
+Use HTTPS for production.
 
 Merge this server into the existing `mcpServers` map and preserve other
-entries. Substitute the exact MCP URL and insert the redeemed credential
+entries. Substitute the exact MCP URL and insert the access token
 directly in the private configuration, never in the conversation.
 
 ```json
@@ -90,7 +192,7 @@ If WorkBuddy asks the user to trust or enable the connection, request only
 that in-app confirmation. Reload the connection or start a new conversation
 if WorkBuddy requires it, then perform the two verification calls in step 4.
 If the current WorkBuddy session cannot write private settings, stop before
-redeeming the code and explain which capability is unavailable.
+handling the token and explain which capability is unavailable.
 
 For other clients, look for personal Skill installation and Streamable HTTP
 MCP with Bearer headers. If a client cannot load Skills or configure remote

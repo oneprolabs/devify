@@ -16,12 +16,12 @@ from agent_access.services.oauth import (
 )
 
 DIRECT_KINDS = (McpGrant.Kind.NATIVE, McpGrant.Kind.WORKBUDDY)
-DIRECT_SCOPES = (*SCOPES, "events:read")
-VALIDITY_DAYS = (7, 30, 90)
+DIRECT_SCOPES = SCOPES
+VALIDITY_DAYS = (7, 30, 90, 0)
 
 
 @transaction.atomic
-def issue(user, resource, space_id, scopes, days, kind):
+def issue(user, resource, space_id, scopes, days, kind, direct_token=False):
     space = personal_spaces(user.pk).filter(pk=space_id).first()
     if space is None:
         return None
@@ -31,11 +31,11 @@ def issue(user, resource, space_id, scopes, days, kind):
         user=user,
         resource=resource,
         scopes=scopes,
-        expires_at=now + timedelta(days=days),
+        expires_at=now + timedelta(days=days) if days else None,
     )
     grant.spaces.add(space)
     result = {"id": grant.pk, "expires_at": grant.expires_at}
-    if kind == McpGrant.Kind.WORKBUDDY:
+    if direct_token or kind == McpGrant.Kind.WORKBUDDY:
         result["access_token"] = issue_token(grant)
     else:
         code = token_urlsafe(32)
@@ -69,7 +69,7 @@ def exchange(resource, code):
         now = timezone.now()
         if (
             not grant
-            or grant.expires_at <= now
+            or (grant.expires_at is not None and grant.expires_at <= now)
             or not granted_spaces(grant).exists()
         ):
             return None

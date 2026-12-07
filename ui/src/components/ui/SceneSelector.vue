@@ -1,23 +1,19 @@
 <template>
   <div class="scene-selector">
-    <label v-if="label" class="block text-sm font-medium text-ink-2 mb-1">
+    <p v-if="label" class="block text-sm font-medium text-ink-2 mb-1">
       {{ label }}
-    </label>
+    </p>
 
-    <select
-      v-model="selectedScene"
-      @change="handleChange"
-      class="input"
-      :class="{ 'input-error': error }"
+    <FilterSelect
+      :model-value="selectedScene"
+      :label="sceneLabel"
+      :accessible-label="label || t('settings.scene')"
+      :options="sceneOptions"
+      :invalid="Boolean(error)"
       :disabled="disabled || loading"
-    >
-      <option value="" disabled>
-        {{ loading ? t('common.loading') : t('auth.selectScene') }}
-      </option>
-      <option v-for="scene in scenes" :key="scene.key" :value="scene.key">
-        {{ scene.name }}
-      </option>
-    </select>
+      block
+      @update:model-value="handleChange"
+    />
 
     <p
       v-if="selectedScene && currentSceneDescription"
@@ -36,6 +32,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAvailableScenes } from '@/api/auth'
+import FilterSelect from '@/components/ui/FilterSelect.vue'
 
 const props = defineProps({
   modelValue: {
@@ -64,10 +61,18 @@ const scenes = ref([])
 const loading = ref(false)
 const selectedScene = ref(props.modelValue)
 
-const currentSceneDescription = computed(() => {
-  const scene = scenes.value.find((s) => s.key === selectedScene.value)
-  return scene ? scene.description : ''
-})
+const currentScene = computed(() =>
+  scenes.value.find((scene) => scene.key === selectedScene.value)
+)
+const currentSceneDescription = computed(() => currentScene.value?.description)
+const sceneOptions = computed(() =>
+  scenes.value.map((scene) => ({ value: scene.key, label: scene.name }))
+)
+const sceneLabel = computed(() =>
+  loading.value
+    ? t('common.loading')
+    : currentScene.value?.name || t('auth.selectScene')
+)
 
 const loadScenes = async () => {
   loading.value = true
@@ -88,8 +93,9 @@ const loadScenes = async () => {
   }
 }
 
-const handleChange = () => {
-  emit('update:modelValue', selectedScene.value)
+const handleChange = (value) => {
+  selectedScene.value = value
+  emit('update:modelValue', value)
 }
 
 watch(

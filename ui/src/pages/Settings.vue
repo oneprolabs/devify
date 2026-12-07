@@ -240,20 +240,13 @@
                   </p>
                 </div>
                 <div class="min-w-0 md:max-w-[640px] md:flex-1">
-                  <select
+                  <FilterSelect
                     v-model="preferenceForm.language"
-                    class="block w-full pl-3 pr-10 py-2 text-sm border-line bg-panel focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent rounded-md shadow-sm appearance-none cursor-pointer hover:border-line transition-colors"
-                  >
-                    <option value="en">
-                      {{ t('settings.languages.en') }}
-                    </option>
-                    <option value="zh-CN">
-                      {{ t('settings.languages.zh-CN') }}
-                    </option>
-                    <option value="es">
-                      {{ t('settings.languages.es') }}
-                    </option>
-                  </select>
+                    :label="t(`settings.languages.${preferenceForm.language}`)"
+                    :accessible-label="t('settings.language')"
+                    :options="languageOptions"
+                    block
+                  />
                 </div>
               </div>
 
@@ -499,6 +492,7 @@ import PageHeader from '@/components/layout/PageHeader.vue'
 import SettingsNav from '@/components/settings/SettingsNav.vue'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import FilterSelect from '@/components/ui/FilterSelect.vue'
 import MailboxSection from '@/components/settings/MailboxSection.vue'
 import SceneSelector from '@/components/ui/SceneSelector.vue'
 import { getTimezoneLabel } from '@/utils/timezones'
@@ -524,6 +518,13 @@ const sendingResetEmail = ref(false)
 const resetEmailSent = ref(false)
 const resetEmailError = ref('')
 const showPasswordResetConfirm = ref(false)
+
+const languageOptions = computed(() =>
+  ['en', 'zh-CN', 'es'].map((value) => ({
+    value,
+    label: t(`settings.languages.${value}`)
+  }))
+)
 
 const preferenceForm = reactive({
   language: 'en',

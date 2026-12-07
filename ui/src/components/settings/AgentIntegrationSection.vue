@@ -101,11 +101,7 @@ const installContext = computed(() => {
   return {
     spaceId: details.value.personal_space.id,
     origin,
-    customOrigin: origin !== 'https://app.aimychats.com',
-    guide: origin
-      ? details.value.setup_url ||
-        origin + '/api/v1/agent-access/skills/aimychats-cloud/SETUP.md'
-      : ''
+    customOrigin: origin !== 'https://app.aimychats.com'
   }
 })
 const connections = computed(() => [

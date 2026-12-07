@@ -270,79 +270,87 @@ it('does not copy a credential when issuance finishes after leaving settings', a
   }
 })
 
-it('copies the generated prompt and clears it when the authorization is revoked', async () => {
-  const info = {
-    enabled: true,
-    mcp_url: 'http://127.0.0.1:18080/api/mcp',
-    personal_space: { id: 'personal', name: '我的空间' },
-    connections: []
-  }
-  const integration = vi
-    .spyOn(agentAccess, 'integration')
-    .mockResolvedValue(info)
-  const revoke = vi.spyOn(agentAccess, 'revoke').mockResolvedValue()
-  const issue = vi.spyOn(agentAccess, 'issue').mockResolvedValue({
-    id: 8,
-    code: 'example-one-time-code',
-    code_expires_at: '2026-12-07T11:45:00+08:00',
-    expires_at: '2027-01-06T11:40:00+08:00'
-  })
-  vi.stubGlobal('ClipboardItem', undefined)
-  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
-  const page = mount(AgentIntegrationSection, {
-    props: { spaceId: 'personal' },
-    global: {
-      plugins: [
-        createI18n({
-          legacy: false,
-          locale: 'zh-CN',
-          messages: { 'zh-CN': zhCN }
-        })
-      ]
+it.each([
+  ['https://app.aimychats.com', false],
+  ['http://127.0.0.1:18080', true]
+])(
+  'copies the npm prompt for %s and clears it after revocation',
+  async (origin, custom) => {
+    const info = {
+      enabled: true,
+      mcp_url: origin + '/api/mcp',
+      setup_url: 'https://raw.githubusercontent.com/org/repo/rev/SETUP.md',
+      personal_space: { id: 'personal', name: '我的空间' },
+      connections: []
     }
-  })
-  await flushPromises()
-  expect(page.find('pre').exists()).toBe(false)
-  expect(page.get('details').element.open).toBe(false)
-  integration.mockResolvedValueOnce({
-    ...info,
-    connections: [
-      {
-        id: 8,
-        client_name: 'Remote MCP',
-        state: 'pending',
-        scopes: ['events:read'],
-        spaces: [{ name: '我的空间' }]
+    const integration = vi
+      .spyOn(agentAccess, 'integration')
+      .mockResolvedValue(info)
+    const revoke = vi.spyOn(agentAccess, 'revoke').mockResolvedValue()
+    const issue = vi.spyOn(agentAccess, 'issue').mockResolvedValue({
+      id: 8,
+      code: 'example-one-time-code',
+      code_expires_at: '2026-12-07T11:45:00+08:00',
+      expires_at: '2027-01-06T11:40:00+08:00'
+    })
+    vi.stubGlobal('ClipboardItem', undefined)
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const page = mount(AgentIntegrationSection, {
+      props: { spaceId: 'personal' },
+      global: {
+        plugins: [
+          createI18n({
+            legacy: false,
+            locale: 'zh-CN',
+            messages: { 'zh-CN': zhCN }
+          })
+        ]
       }
-    ]
-  })
-  await page.get('[data-testid="generate-install-prompt"]').trigger('click')
-  await flushPromises()
-  const prompt = page.get('pre').element.textContent
-  expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
-  expect(prompt).toContain('本次连接的 Devify 服务 http://127.0.0.1:18080')
-  expect(prompt).toContain(
-    '/api/v1/agent-access/skills/aimychats-cloud/SETUP.md'
-  )
-  expect(prompt).toContain('使用当前客户端支持的方式')
-  expect(prompt).not.toMatch(/Codex|WorkBuddy|npx|终端|手动连接/)
-  expect(page.find('code').exists()).toBe(false)
-  expect(prompt).toContain('3. 一次性兑换码 example-one-time-code')
-  expect(prompt).toContain('兑换码有效至')
-  expect(prompt).not.toMatch(/connections\/exchange|JSON|POST/)
-  expect(issue).toHaveBeenCalledExactlyOnceWith({
-    space_id: 'personal',
-    days: 30,
-    scopes: ['todos:read', 'reports:read', 'events:read'],
-    client: 'native',
-    direct_token: false
-  })
-  await page
-    .get('button[aria-controls="agent-access-connections"]')
-    .trigger('click')
-  await page.get('#agent-access-connections article button').trigger('click')
-  await flushPromises()
-  expect(revoke).toHaveBeenCalledExactlyOnceWith(8)
-  expect(page.find('pre').exists()).toBe(false)
-  page.unmount()
-})
+    })
+    await flushPromises()
+    expect(page.find('pre').exists()).toBe(false)
+    expect(page.get('details').element.open).toBe(false)
+    integration.mockResolvedValueOnce({
+      ...info,
+      connections: [
+        {
+          id: 8,
+          client_name: 'Remote MCP',
+          state: 'pending',
+          scopes: ['events:read'],
+          spaces: [{ name: '我的空间' }]
+        }
+      ]
+    })
+    await page.get('[data-testid="generate-install-prompt"]').trigger('click')
+    await flushPromises()
+    const prompt = page.get('pre').element.textContent
+    expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
+    expect(prompt).toContain('npm 包 @oneprolabs/aimychats-cloud')
+    expect(prompt).toContain('SETUP.md')
+    expect(prompt).not.toMatch(/githubusercontent|\/api\/v1\//)
+    if (custom) expect(prompt).toContain('本次连接的 Devify 服务 ' + origin)
+    else expect(prompt).not.toMatch(/https?:\/\//)
+    expect(prompt).toContain('一次性兑换码流程，在当前客户端安装并连接')
+    expect(prompt).not.toMatch(/Codex|WorkBuddy|npx|终端|手动连接/)
+    expect(page.find('code').exists()).toBe(false)
+    expect(prompt).toContain('3. 一次性兑换码 example-one-time-code')
+    expect(prompt).toContain('兑换码有效至')
+    expect(prompt).not.toMatch(/connections\/exchange|JSON|POST/)
+    expect(issue).toHaveBeenCalledExactlyOnceWith({
+      space_id: 'personal',
+      days: 30,
+      scopes: ['todos:read', 'reports:read', 'events:read'],
+      client: 'native',
+      direct_token: false
+    })
+    await page
+      .get('button[aria-controls="agent-access-connections"]')
+      .trigger('click')
+    await page.get('#agent-access-connections article button').trigger('click')
+    await flushPromises()
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(8)
+    expect(page.find('pre').exists()).toBe(false)
+    page.unmount()
+  }
+)

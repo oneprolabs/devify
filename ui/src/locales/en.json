@@ -10,7 +10,7 @@
     "installPromptTitle": "Setup prompt",
     "installPromptIntro": "Install and connect aimychats-cloud in the current agent.",
     "installPromptPlan": "1. Check for an existing AIMyChats connection in the current client and reuse it if valid.",
-    "installPromptGuide": "2. Follow the official guide and use the setup method supported by the current client. Setup guide {url}",
+    "installPromptGuide": "2. Get the npm package {packageName} and follow the one-time code instructions in its SETUP.md to install and connect in the current client.",
     "installPromptOrigin": "Devify origin for this connection {origin}",
     "installPromptCode": "3. One-time connection code {code}",
     "installPromptCodeExpiry": "Connection code expires at {expiration}",

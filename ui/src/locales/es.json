@@ -10,7 +10,7 @@
     "installPromptTitle": "Instrucciones de instalación",
     "installPromptIntro": "Instala y conecta aimychats-cloud en el agente actual.",
     "installPromptPlan": "1. Comprueba si el cliente actual tiene una conexión válida a AIMyChats y reutilízala si corresponde.",
-    "installPromptGuide": "2. Sigue la guía oficial con el método de instalación compatible con el cliente actual. Guía {url}",
+    "installPromptGuide": "2. Obtén el paquete npm {packageName} y sigue las instrucciones de código de un solo uso de su SETUP.md para instalarlo y conectarlo en el cliente actual.",
     "installPromptOrigin": "Dirección de Devify para esta conexión {origin}",
     "installPromptCode": "3. Código de conexión de un solo uso {code}",
     "installPromptCodeExpiry": "El código caduca el {expiration}",

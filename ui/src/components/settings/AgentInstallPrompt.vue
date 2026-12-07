@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
     <slot name="heading" />
-    <div v-if="context?.guide" class="flex flex-wrap items-center gap-3">
+    <div v-if="context?.origin" class="flex flex-wrap items-center gap-3">
       <div class="flex items-center gap-2 text-xs">
         <span>{{ t('agentAccess.validity') }}</span>
         <FilterSelect
@@ -81,13 +81,7 @@ function clearPrompt() {
   promptGrantId = null
 }
 watch(
-  [
-    () => props.context?.spaceId,
-    () => props.context?.origin,
-    () => props.context?.guide,
-    days,
-    locale
-  ],
+  [() => props.context?.spaceId, () => props.context?.origin, days, locale],
   clearPrompt
 )
 watch(
@@ -103,19 +97,18 @@ onUnmounted(() => {
 })
 
 async function generateInstallPrompt() {
-  if (!props.context?.guide || props.busy || generatingPrompt.value) return
+  if (!props.context?.origin || props.busy || generatingPrompt.value) return
   clearPrompt()
   emit('error', '')
   generatingPrompt.value = true
   emit('update:busy', true)
 
-  const { spaceId, origin, guide, customOrigin } = props.context
+  const { spaceId, origin, customOrigin } = props.context
   const selectedDays = days.value
   const isCurrent = () =>
     active &&
     props.context?.spaceId === spaceId &&
     props.context?.origin === origin &&
-    props.context?.guide === guide &&
     days.value === selectedDays
 
   const pendingPrompt = props.issueConnection(false).then((connection) => {
@@ -126,7 +119,9 @@ async function generateInstallPrompt() {
       t('agentAccess.installPromptIntro'),
       '',
       t('agentAccess.installPromptPlan'),
-      t('agentAccess.installPromptGuide', { url: guide }),
+      t('agentAccess.installPromptGuide', {
+        packageName: '@oneprolabs/aimychats-cloud'
+      }),
       ...(customOrigin
         ? [t('agentAccess.installPromptOrigin', { origin })]
         : []),

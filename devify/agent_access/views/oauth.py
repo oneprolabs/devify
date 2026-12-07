@@ -2,11 +2,12 @@
 
 import re
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 from django.http import (
     Http404,
     HttpResponse,
@@ -25,19 +26,21 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from agent_access.models import McpGrant
+from agent_access.models import McpAuthorizationCode, McpGrant
 from agent_access.services.connections import DIRECT_KINDS
 from agent_access.services.oauth import (
     CLIENT_ID,
     SCOPES,
     consent,
     current_grant,
+    digest,
     granted_spaces,
     personal_spaces,
     server,
 )
 
 REQUEST_SALT = "agent_access.oauth_request"
+COMPLETION_SALT = "agent_access.oauth_completion"
 AUTH_FIELDS = {
     "response_type",
     "client_id",
@@ -236,7 +239,37 @@ def finish(origin, query, scopes, grant):
             {"detail": "Could not issue authorization."}, status=500
         )
     callback = add_params_to_uri(headers["Location"], [("iss", origin)])
-    return Response({"data": {"redirect_url": callback}})
+    code = parse_qs(urlsplit(callback).query)["code"][0]
+    completion = signing.dumps(
+        [origin, grant.pk, digest(code)], salt=COMPLETION_SALT
+    )
+    return Response(
+        {"data": {"redirect_url": callback, "completion": completion}}
+    )
+
+
+def authorization_completed(request, origin, receipt):
+    if not receipt or len(receipt) > 1024:
+        return Response(status=400)
+    try:
+        issuer, grant_id, code_digest = signing.loads(
+            receipt, salt=COMPLETION_SALT, max_age=60
+        )
+    except signing.BadSignature:
+        return Response(status=400)
+    grant = McpGrant.objects.filter(
+        pk=grant_id,
+        user=request.user,
+        resource=resource_url(origin),
+        kind=McpGrant.Kind.OAUTH,
+        revoked_at__isnull=True,
+    )
+    if issuer != origin or not grant.exists():
+        return Response(status=400)
+    pending = McpAuthorizationCode.objects.filter(
+        grant_id=grant_id, digest=code_digest
+    ).exists()
+    return Response({"data": {"completed": not pending}})
 
 
 def spaces_data(spaces):
@@ -255,6 +288,9 @@ def can_reuse(grant, scopes):
 class ConsentView(APIView):
     def get(self, request):
         origin = public_origin(request)
+        receipt = request.query_params.get("completion")
+        if receipt is not None:
+            return authorization_completed(request, origin, receipt)
         pending = pending_authorization(
             origin, request.query_params.get("request")
         )
@@ -326,13 +362,17 @@ class IntegrationView(APIView):
         resource = resource_url(origin)
         grant = current_grant(request.user, resource)
         now = timezone.now()
-        active_connections = McpGrant.objects.filter(
-            resource=resource,
-            user=request.user,
-            kind__in=DIRECT_KINDS,
-            revoked_at__isnull=True,
-            expires_at__gt=now,
-        ).select_related("mcpconnectioncode").order_by("-id")
+        active_connections = (
+            McpGrant.objects.filter(
+                Q(expires_at__gt=now) | Q(expires_at__isnull=True),
+                resource=resource,
+                user=request.user,
+                kind__in=DIRECT_KINDS,
+                revoked_at__isnull=True,
+            )
+            .select_related("mcpconnectioncode")
+            .order_by("-id")
+        )
         connections = []
         for item in active_connections:
             code = getattr(item, "mcpconnectioncode", None)

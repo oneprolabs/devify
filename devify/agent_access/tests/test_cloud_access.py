@@ -188,9 +188,15 @@ def test_install_oauth_query_and_revoke(access):
         "access_denied"
     ]
     assert not McpGrant.objects.filter(user=user).exists()
-    code = callback(decision(client, request, allow=True, space_id=space.pk))[
-        "code"
-    ][0]
+    approval = decision(client, request, allow=True, space_id=space.pk)
+    code = callback(approval)["code"][0]
+    receipt = approval.json()["data"]["completion"]
+    status_url = f"{API}/consent"
+    assert not client.get(status_url, {"completion": receipt}).json()["data"][
+        "completed"
+    ]
+    invalid_receipt = client.get(status_url, {"completion": receipt + "x"})
+    assert invalid_receipt.status_code == 400
     assert (
         exchange_code(client, code, code_verifier="x" * 64).status_code == 400
     )
@@ -209,6 +215,9 @@ def test_install_oauth_query_and_revoke(access):
     token = exchange_response.json()["access_token"]
     assert not McpToken.objects.filter(access_digest=token).exists()
     assert exchange_code(client, code).status_code == 400
+    assert client.get(status_url, {"completion": receipt}).json()["data"][
+        "completed"
+    ]
 
     init = rpc(
         client,
@@ -227,6 +236,8 @@ def test_install_oauth_query_and_revoke(access):
         "list_todos",
         "list_reports",
         "get_report",
+        "list_events",
+        "get_event",
     }
     assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
     description = next(

@@ -19,14 +19,15 @@ from agent_access.tests.test_cloud_access import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def issue(client, user, space, scopes=None):
+def issue(client, user, space, scopes=None, days=30, **options):
     client.force_authenticate(user=user)
     return client.post(
         f"{API}/connections",
         {
             "space_id": str(space.pk),
-            "days": 30,
+            "days": days,
             "scopes": scopes or ["todos:read"],
+            **options,
         },
         format="json",
     )
@@ -66,6 +67,30 @@ def test_new_prompt_grants_only_chat_data(access):  # noqa: F811
     )["isError"]
 
 
+def test_native_direct_token_is_scoped_and_revocable(access):  # noqa: F811
+    client, user, space, other = access
+    denied = issue(client, user, other, direct_token=True)
+    assert denied.status_code == 400
+
+    issued = issue(client, user, space, direct_token=True)
+    assert issued.status_code == 201
+    assert "no-store" in issued.headers["Cache-Control"]
+    data = issued.json()["data"]
+    token = data["access_token"]
+    assert "code" not in data
+    assert not McpConnectionCode.objects.filter(grant_id=data["id"]).exists()
+    assert not call(client, token, "list_todos", space_id=str(space.pk))[
+        "isError"
+    ]
+    assert call(client, token, "list_todos", space_id=str(other.pk))[
+        "isError"
+    ]
+    assert exchange(token).status_code == 400
+    assert token not in client.get(API).content.decode()
+    assert client.delete(f"{API}/grants/{data['id']}").status_code == 204
+    assert rpc(client, token).status_code == 401
+
+
 def test_native_code_expiration_and_revocation(access):  # noqa: F811
     client, user, space, _ = access
     expired = issue(client, user, space).json()["data"]
@@ -79,6 +104,32 @@ def test_native_code_expiration_and_revocation(access):  # noqa: F811
     assert not McpToken.objects.filter(
         grant_id__in=(expired["id"], revoked["id"])
     ).exists()
+
+
+def test_nonexpiring_connection_keeps_short_lived_code(access):  # noqa: F811
+    client, user, space, _ = access
+    before = timezone.now()
+    issued = issue(client, user, space, days=0)
+    assert issued.status_code == 201
+    data = issued.json()["data"]
+    assert data["expires_at"] is None
+    code = McpConnectionCode.objects.get(grant_id=data["id"])
+    assert before < code.expires_at <= timezone.now() + timedelta(minutes=5)
+
+    pending = client.get(API).json()["data"]["connections"][0]
+    assert pending["expires_at"] is None
+    assert pending["state"] == "pending"
+
+    redeemed = exchange(data["code"])
+    assert redeemed.status_code == 200
+    credential = redeemed.json()["data"]
+    assert credential["expires_at"] is None
+    token = credential["access_token"]
+    assert exchange(data["code"]).status_code == 400
+    assert McpToken.objects.get(grant_id=data["id"]).access_expires_at is None
+    assert rpc(client, token).status_code == 200
+    assert client.delete(f"{API}/grants/{data['id']}").status_code == 204
+    assert rpc(client, token).status_code == 401
 
 
 def test_native_code_can_be_exchanged_once_concurrently(access):  # noqa: F811

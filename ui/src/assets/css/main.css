@@ -41,6 +41,14 @@
     color: var(--tx);
   }
 
+  select:not([multiple]):not([size]) {
+    @apply rounded-md border border-line;
+  }
+
+  select:focus-visible {
+    @apply outline outline-2 outline-offset-1 outline-accent;
+  }
+
   input[type='checkbox'],
   input[type='radio'] {
     background-color: var(--panel);

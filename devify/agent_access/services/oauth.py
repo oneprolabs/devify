@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from oauthlib.oauth2 import RequestValidator, WebApplicationServer
 from oauthlib.oauth2.rfc6749 import errors
@@ -18,7 +19,7 @@ from agent_access.models import McpAuthorizationCode, McpGrant, McpToken
 from spaces.models import Space, SpaceMembership
 
 CLIENT_ID = "devify-codex"
-SCOPES = ("todos:read", "reports:read")
+SCOPES = ("todos:read", "reports:read", "events:read")
 TOKEN_FORMAT = re.compile(r"[A-Za-z0-9_-]{43}")
 CALLBACK = re.compile(
     r"http://127\.0\.0\.1:[0-9]{1,5}/callback(?:/([A-Za-z0-9_-]{12}))?"
@@ -94,8 +95,16 @@ def authenticate_access(value, resource):
     return (
         McpToken.objects.select_related("grant")
         .filter(
+            Q(access_expires_at__gt=timezone.now())
+            | Q(
+                access_expires_at__isnull=True,
+                grant__expires_at__isnull=True,
+                grant__kind__in=(
+                    McpGrant.Kind.NATIVE,
+                    McpGrant.Kind.WORKBUDDY,
+                ),
+            ),
             access_digest=digest(value),
-            access_expires_at__gt=timezone.now(),
             rotated_at__isnull=True,
             grant__revoked_at__isnull=True,
             grant__resource=resource,

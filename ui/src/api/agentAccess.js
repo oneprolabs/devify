@@ -15,6 +15,10 @@ export const agentAccess = {
   async consent(request) {
     return (await api.get(`${path}/consent`, { params: { request } })).data.data
   },
+  async completion(completion) {
+    return (await api.get(`${path}/consent`, { params: { completion } })).data
+      .data.completed
+  },
   async decide(request, decision) {
     return (await api.post(`${path}/consent`, { request, ...decision })).data
       .data

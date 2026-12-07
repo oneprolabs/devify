@@ -113,12 +113,12 @@ def test_local_setup_guide_uses_native_mcp(settings):
     response = client.get(path)
     assert response.status_code == 200
     assert b"Streamable HTTP" in response.content
-    assert b"scopes returned by `list_spaces`" in response.content
-    assert b"`events:read` means events and evidence" in response.content
-    assert b"granted to this connection" in response.content
-    assert b"page size, and the internal MCP configuration key" in (
-        response.content
-    )
+    assert b"`list_spaces` and make one" in response.content
+    assert b"events and evidence (`events:read`)" in response.content
+    assert b"granted capabilities" in response.content
+    assert b"pagination and internal configuration keys" in response.content
+    assert b"standard input" in response.content
+    assert b"npx @oneprolabs/aimychats-cloud install" in response.content
     assert b"[mcp_servers.aimychats-cloud-direct]" in response.content
     assert b"[mcp_servers.aimychats-cloud]" not in response.content
     assert b"install.py" not in response.content

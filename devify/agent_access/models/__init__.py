@@ -50,6 +50,6 @@ class McpToken(models.Model):
     refresh_digest = models.CharField(max_length=64, unique=True, null=True)
     family = models.UUIDField(default=uuid.uuid4, db_index=True)
     scopes = models.JSONField()
-    access_expires_at = models.DateTimeField()
-    refresh_expires_at = models.DateTimeField()
+    access_expires_at = models.DateTimeField(null=True)
+    refresh_expires_at = models.DateTimeField(null=True)
     rotated_at = models.DateTimeField(null=True, blank=True)

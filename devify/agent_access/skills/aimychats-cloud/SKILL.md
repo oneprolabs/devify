@@ -12,11 +12,21 @@ WorkBuddy. The legacy WorkBuddy connector package and existing OAuth
 connections use `aimychats-cloud`. Refer to the Skill as `aimychats-cloud`
 in user-facing replies. Mention configuration keys only when the user
 asks for configuration details.
-Stay on the selected connection. If it is missing or unauthorized,
-ask the user to reconnect in Devify → Chat records → Devices & settings →
-Agent integrations. Never request the credential in chat or switch to another
-cloud or local connection automatically. If multiple eligible connections would give different results,
-ask which one to use.
+Stay on the selected connection. If Devify reports `credential_expired`,
+say the AIMyChats Cloud authorization has expired and the query could not
+complete. Direct the user to Devify → Chat records → Devices & settings →
+Agent integrations → Authorization management → Reauthorize, then ask
+them to paste the new prompt into this agent. If the client uses OAuth,
+let its normal refresh run first. If the client requires login again,
+guide the user to restart browser authorization in that client.
+Some clients expose only a generic message such as `Auth required` or
+hide the tools when authorization fails. If the selected connection fails
+this way, tell the user it needs attention and direct them to Authorization
+management to check its status. Use Reauthorize if the row is expired, or
+the original client's login flow for OAuth. Do not infer expiration from a
+generic error. Treat network failures separately. Never request an
+access token in chat or automatically switch connections. If multiple
+eligible connections would give different results, ask which one to use.
 
 ## Choose the source
 

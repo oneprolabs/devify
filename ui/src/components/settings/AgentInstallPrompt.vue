@@ -21,7 +21,22 @@
         :disabled="busy && !generatingPrompt"
         @click="generateInstallPrompt"
       >
-        {{ t('agentAccess.generateInstallPrompt') }}
+        {{
+          t(
+            renewing
+              ? 'agentAccess.copyRenewalPrompt'
+              : 'agentAccess.generateInstallPrompt'
+          )
+        }}
+      </BaseButton>
+      <BaseButton
+        v-if="renewing"
+        variant="secondary"
+        size="sm"
+        :disabled="busy"
+        @click="$emit('cancel-renewal')"
+      >
+        {{ t('common.cancel') }}
       </BaseButton>
     </div>
   </div>
@@ -53,10 +68,17 @@ const props = defineProps({
   context: { type: Object, default: null },
   days: { type: Number, required: true },
   busy: { type: Boolean, default: false },
+  renewing: Boolean,
   revokedId: { type: [String, Number], default: null },
   issueConnection: { type: Function, required: true }
 })
-const emit = defineEmits(['update:days', 'update:busy', 'issued', 'error'])
+const emit = defineEmits([
+  'update:days',
+  'update:busy',
+  'issued',
+  'error',
+  'cancel-renewal'
+])
 const { t, locale } = useI18n()
 const days = computed({
   get: () => props.days,
@@ -116,9 +138,17 @@ async function generateInstallPrompt() {
       throw new Error('Missing an active one-time connection code')
     promptGrantId = connection.id
     installPrompt.value = [
-      t('agentAccess.installPromptIntro'),
+      t(
+        props.renewing
+          ? 'agentAccess.renewPromptIntro'
+          : 'agentAccess.installPromptIntro'
+      ),
       '',
-      t('agentAccess.installPromptPlan'),
+      t(
+        props.renewing
+          ? 'agentAccess.renewPromptPlan'
+          : 'agentAccess.installPromptPlan'
+      ),
       t('agentAccess.installPromptGuide', {
         packageName: '@oneprolabs/aimychats-cloud'
       }),

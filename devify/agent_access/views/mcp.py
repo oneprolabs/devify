@@ -144,16 +144,28 @@ def mcp(request):
     if request.headers.get("Origin", origin) != origin:
         return HttpResponse(status=403)
     scheme, _, value = request.headers.get("Authorization", "").partition(" ")
+    resource = resource_url(origin)
     token = (
-        authenticate_access(value, resource_url(origin))
+        authenticate_access(value, resource)
         if scheme.lower() == "bearer"
         else None
     )
     if token is None:
         metadata = url(origin, "agent-resource-metadata")
         scopes = " ".join(SCOPES)
+        error = {"error": "invalid_token"}
+        if scheme.lower() == "bearer" and connections.is_expired_token(
+            value, resource
+        ):
+            error.update(
+                reason="credential_expired",
+                error_description=(
+                    "AIMyChats Cloud authorization has expired. Reauthorize "
+                    "in Devify under Devices & settings → Agent integrations."
+                ),
+            )
         return JsonResponse(
-            {"error": "invalid_token"},
+            error,
             status=401,
             headers={
                 "WWW-Authenticate": (

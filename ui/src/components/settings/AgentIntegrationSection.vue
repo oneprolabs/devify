@@ -1,14 +1,16 @@
 <template>
   <section v-if="!otherSpace" class="ws-sect">
     <h2 class="ws-settings-heading">{{ t('agentAccess.title') }}</h2>
-    <div class="ws-listcard">
+    <div ref="integrationCard" class="ws-listcard">
       <AgentInstallPrompt
         v-model:days="days"
         v-model:busy="issuing"
         :context="installContext"
         :revoked-id="revokedId"
-        :issue-connection="issueConnection"
-        @issued="load"
+        :renewing="Boolean(renewal)"
+        :issue-connection="issuePrompt"
+        @cancel-renewal="cancelRenewal"
+        @issued="onPromptIssued"
         @error="error = $event"
       >
         <template #heading>
@@ -24,6 +26,9 @@
         <template #status>
           <p v-if="loading" role="status" class="px-4 pb-3 text-xs text-ink-3">
             {{ t('common.loading') }}
+          </p>
+          <p v-if="renewal" role="status" class="px-4 pb-3 text-xs text-ink-2">
+            {{ t('agentAccess.renewalInstructions') }}
           </p>
           <p v-if="error" role="alert" class="px-4 pb-3 text-sm">{{ error }}</p>
           <p
@@ -52,6 +57,9 @@
       <AgentAuthorizationList
         v-if="details?.enabled"
         :connections="connections"
+        :can-renew="Boolean(installContext?.origin)"
+        :busy="issuing"
+        @renew="prepareRenewal"
         @refresh="load"
         @revoked="onRevoked"
         @error="error = $event"
@@ -79,6 +87,9 @@ const error = ref('')
 const days = ref(30)
 const issuing = ref(false)
 const revokedId = ref(null)
+const integrationCard = ref(null)
+const renewingConnection = ref(null)
+const defaultScopes = ['todos:read', 'reports:read', 'events:read']
 
 const otherSpace = computed(
   () =>
@@ -106,8 +117,46 @@ const installContext = computed(() => {
 })
 const connections = computed(() => [
   ...(details.value?.connections ?? []),
-  ...(details.value?.grant ? [{ ...details.value.grant, state: 'oauth' }] : [])
+  ...(details.value?.grant ? [{ state: 'oauth', ...details.value.grant }] : [])
 ])
+
+const renewal = computed(() => {
+  const selected = renewingConnection.value
+  if (
+    !selected ||
+    String(selected.spaceId) !== String(installContext.value?.spaceId)
+  )
+    return null
+  return selected
+})
+
+function prepareRenewal(connection) {
+  if (issuing.value || !installContext.value?.origin) return
+  renewingConnection.value = {
+    scopes: connection.scopes,
+    previousDays: renewal.value?.previousDays ?? days.value,
+    spaceId: installContext.value.spaceId
+  }
+  days.value = connection.days ?? 30
+  integrationCard.value?.scrollIntoView?.({ block: 'start' })
+}
+
+function cancelRenewal() {
+  if (renewal.value) days.value = renewal.value.previousDays
+  renewingConnection.value = null
+}
+
+function issuePrompt(directToken) {
+  const scopes = renewal.value?.scopes.filter((scope) =>
+    defaultScopes.includes(scope)
+  )
+  return issueConnection(directToken, scopes)
+}
+
+function onPromptIssued() {
+  renewingConnection.value = null
+  return load()
+}
 
 async function load() {
   error.value = ''
@@ -120,10 +169,10 @@ async function load() {
   }
 }
 
-function issueConnection(directToken) {
+function issueConnection(directToken, scopes = defaultScopes) {
   return agentAccess.issue({
     space_id: installContext.value.spaceId,
-    scopes: ['todos:read', 'reports:read', 'events:read'],
+    scopes,
     days: days.value,
     client: 'native',
     direct_token: directToken

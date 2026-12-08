@@ -12,6 +12,8 @@ setup route by how installation was started.
 
 ### Installation prompt with a one-time code
 
+The prompt labels this value “Temporary authorization” (临时授权信息).
+
 If the Devify prompt includes a one-time connection code, use that code
 before considering terminal OAuth. Verify the supplied origin is the
 intended Devify server. POST the code as the JSON `code` field to
@@ -24,6 +26,15 @@ it with `list_spaces` and one minimal authorized read.
 Complete the connection without browser authorization. If the code has
 expired or been used, request a fresh prompt from Devify. Never echo a code
 or access token in the reply or place one in shell arguments.
+
+### Reauthorize an expired connection
+
+For a renewal prompt, redeem the new connection code even if a configuration
+entry for the selected connection already exists. Verify the new credential
+on the same Devify origin, then replace the expired credential in the current
+client's private MCP settings and reload the connection if needed. Ask before
+replacing a connection for a different origin. Keep the installed Skill unless
+the user also requests an update.
 
 ### Terminal install with Codex native OAuth
 

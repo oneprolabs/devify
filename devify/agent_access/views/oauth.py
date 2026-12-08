@@ -1,13 +1,14 @@
 """Public OAuth discovery and the existing Devify web login/consent bridge."""
 
 import re
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import (
     Http404,
     HttpResponse,
@@ -26,8 +27,8 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from agent_access.models import McpAuthorizationCode, McpGrant
-from agent_access.services.connections import DIRECT_KINDS
+from agent_access.models import McpAuthorizationCode, McpGrant, McpToken
+from agent_access.services.connections import DIRECT_KINDS, VALIDITY_DAYS
 from agent_access.services.oauth import (
     CLIENT_ID,
     SCOPES,
@@ -362,9 +363,11 @@ class IntegrationView(APIView):
         resource = resource_url(origin)
         grant = current_grant(request.user, resource)
         now = timezone.now()
-        active_connections = (
+        direct_connections = (
             McpGrant.objects.filter(
-                Q(expires_at__gt=now) | Q(expires_at__isnull=True),
+                Q(expires_at__gt=now)
+                | Q(expires_at__isnull=True)
+                | Q(Exists(McpToken.objects.filter(grant_id=OuterRef("pk")))),
                 resource=resource,
                 user=request.user,
                 kind__in=DIRECT_KINDS,
@@ -374,25 +377,40 @@ class IntegrationView(APIView):
             .order_by("-id")
         )
         connections = []
-        for item in active_connections:
+        for item in direct_connections:
             code = getattr(item, "mcpconnectioncode", None)
             pending = code is not None and code.used_at is None
             if pending and code.expires_at <= now:
                 continue
+            expired = item.expires_at is not None and item.expires_at <= now
+            state = "pending" if pending else "unverified"
+            if expired:
+                state = "expired"
+            elif item.verified_at:
+                state = "connected"
+            days = (
+                round((item.expires_at - item.created_at) / timedelta(days=1))
+                if item.expires_at is not None
+                else 0
+            )
             connections.append(
                 {
                     "id": item.pk,
                     "client_name": item.get_kind_display(),
                     "expires_at": item.expires_at,
+                    "days": days if days in VALIDITY_DAYS else 30,
                     "spaces": spaces_data(granted_spaces(item)),
                     "scopes": item.scopes,
-                    "state": (
-                        "connected"
-                        if item.verified_at
-                        else ("pending" if pending else "unverified")
-                    ),
+                    "state": state,
                 }
             )
+        oauth_expires_at = (
+            grant.mcptoken_set.filter(rotated_at__isnull=True)
+            .order_by("-refresh_expires_at")
+            .values_list("refresh_expires_at", flat=True)
+            .first()
+            if grant else None
+        )
         return Response(
             {
                 "data": {
@@ -425,13 +443,12 @@ class IntegrationView(APIView):
                             "client_name": "Codex",
                             "spaces": spaces_data(granted_spaces(grant)),
                             "scopes": grant.scopes,
-                            "expires_at": grant.mcptoken_set.filter(
-                                rotated_at__isnull=True,
-                                refresh_expires_at__gt=now,
-                            )
-                            .order_by("-refresh_expires_at")
-                            .values_list("refresh_expires_at", flat=True)
-                            .first(),
+                            "expires_at": oauth_expires_at,
+                            "state": (
+                                "oauth_expired"
+                                if oauth_expires_at and oauth_expires_at <= now
+                                else "oauth"
+                            ),
                         }
                     ),
                 }

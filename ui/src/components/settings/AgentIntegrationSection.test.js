@@ -331,11 +331,11 @@ it.each([
     expect(prompt).not.toMatch(/githubusercontent|\/api\/v1\//)
     if (custom) expect(prompt).toContain('本次连接的 Devify 服务 ' + origin)
     else expect(prompt).not.toMatch(/https?:\/\//)
-    expect(prompt).toContain('一次性兑换码流程，在当前客户端安装并连接')
+    expect(prompt).toContain('提示词安装流程，在当前客户端安装并连接')
     expect(prompt).not.toMatch(/Codex|WorkBuddy|npx|终端|手动连接/)
     expect(page.find('code').exists()).toBe(false)
-    expect(prompt).toContain('3. 一次性兑换码 example-one-time-code')
-    expect(prompt).toContain('兑换码有效至')
+    expect(prompt).toContain('3. 临时授权信息 example-one-time-code')
+    expect(prompt).toContain('临时授权信息有效至')
     expect(prompt).not.toMatch(/connections\/exchange|JSON|POST/)
     expect(issue).toHaveBeenCalledExactlyOnceWith({
       space_id: 'personal',
@@ -354,3 +354,69 @@ it.each([
     page.unmount()
   }
 )
+
+it('offers reauthorization with the expired connection’s duration and scopes', async () => {
+  vi.spyOn(agentAccess, 'integration').mockResolvedValue({
+    enabled: true,
+    mcp_url: 'https://app.aimychats.com/api/mcp',
+    personal_space: { id: 'personal', name: '我的空间' },
+    connections: [
+      {
+        id: 42,
+        client_name: 'Remote MCP',
+        state: 'expired',
+        spaces: [{ id: 'personal', name: '我的空间' }],
+        scopes: ['todos:read'],
+        days: 7,
+        expires_at: '2026-12-01T09:00:00Z'
+      }
+    ]
+  })
+  const issue = vi.spyOn(agentAccess, 'issue').mockResolvedValue({
+    id: 43,
+    code: 'replacement-code',
+    code_expires_at: '2026-12-08T10:00:00Z'
+  })
+  const page = mount(AgentIntegrationSection, {
+    props: { spaceId: 'personal' },
+    global: {
+      plugins: [
+        createI18n({
+          legacy: false,
+          locale: 'zh-CN',
+          messages: { 'zh-CN': zhCN }
+        })
+      ]
+    }
+  })
+  await flushPromises()
+  expect(page.text()).toContain('授权已过期')
+  const renew = page
+    .findAll('button')
+    .find((button) => button.text() === '重新授权')
+  await renew.trigger('click')
+  expect(
+    page.get('button[aria-label^="凭据有效期"]').attributes('aria-label')
+  ).toBe('凭据有效期 · 7 天')
+  expect(issue).not.toHaveBeenCalled()
+  await page
+    .findAll('button')
+    .find((button) => button.text() === '取消')
+    .trigger('click')
+  expect(
+    page.get('button[aria-label^="凭据有效期"]').attributes('aria-label')
+  ).toBe('凭据有效期 · 30 天')
+  expect(issue).not.toHaveBeenCalled()
+  await renew.trigger('click')
+  await page.get('[data-testid="generate-install-prompt"]').trigger('click')
+  await flushPromises()
+  expect(issue).toHaveBeenCalledWith({
+    space_id: 'personal',
+    scopes: ['todos:read'],
+    days: 7,
+    client: 'native',
+    direct_token: false
+  })
+  expect(page.text()).toContain('临时授权信息 replacement-code')
+  page.unmount()
+})

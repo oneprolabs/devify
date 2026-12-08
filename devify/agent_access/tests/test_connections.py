@@ -7,7 +7,8 @@ from django.db import close_old_connections
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agent_access.models import McpConnectionCode, McpToken
+from agent_access.models import McpConnectionCode, McpGrant, McpToken
+from agent_access.tests import test_cloud_access as oauth_fixtures
 from agent_access.tests.test_cloud_access import access  # noqa: F401
 from agent_access.tests.test_cloud_access import (
     API,
@@ -273,12 +274,66 @@ def test_project_events_filters_and_visible_evidence(access):  # noqa: F811
 
 def test_direct_credential_expiration_is_enforced(access):  # noqa: F811
     client, user, space, _ = access
-    issued = issue(client, user, space).json()["data"]
+    issued = issue(client, user, space, days=7).json()["data"]
     token = exchange(issued["code"]).json()["data"]["access_token"]
-    McpToken.objects.filter(grant_id=issued["id"]).update(
-        access_expires_at=timezone.now() - timedelta(seconds=1)
+    expiry = timezone.now() - timedelta(minutes=1)
+    McpGrant.objects.filter(pk=issued["id"]).update(
+        expires_at=expiry, created_at=expiry - timedelta(days=7)
     )
-    assert rpc(client, token).status_code == 401
+    McpToken.objects.filter(grant_id=issued["id"]).update(
+        access_expires_at=expiry
+    )
+    response = rpc(client, token)
+    assert response.status_code == 401
+    assert response.json()["reason"] == "credential_expired"
+    unused = issue(client, user, space, days=7).json()["data"]
+    McpConnectionCode.objects.filter(grant_id=unused["id"]).update(
+        expires_at=expiry
+    )
+    rows = client.get(API).json()["data"]["connections"]
+    assert [(row["id"], row["state"], row["days"]) for row in rows] == [
+        (issued["id"], "expired", 7)
+    ]
+    assert client.delete(f"{API}/grants/{issued['id']}").status_code == 204
+    assert rpc(client, token).json() == {"error": "invalid_token"}
+    assert client.get(API).json()["data"]["connections"] == []
+
+    replacement = issue(client, user, space, days=7).json()["data"]
+    new_token = exchange(replacement["code"]).json()["data"]["access_token"]
+    assert rpc(client, new_token).status_code == 200
+    rows = client.get(API).json()["data"]["connections"]
+    assert [(row["id"], row["scopes"], row["days"]) for row in rows] == [
+        (replacement["id"], ["todos:read"], 7)
+    ]
+
+
+def test_oauth_expiry_uses_refresh_deadline(access):  # noqa: F811
+    client, user, space, _ = access
+    original = authorize(client, user, space, ["todos:read"])
+    oauth = client.get(API).json()["data"]["grant"]
+    expiry = timezone.now() - timedelta(seconds=1)
+    records = McpToken.objects.filter(grant_id=oauth["id"])
+    records.update(access_expires_at=expiry)
+    assert rpc(client, original["access_token"]).json() == {
+        "error": "invalid_token"
+    }
+    assert client.get(API).json()["data"]["grant"]["state"] == "oauth"
+    response = oauth_fixtures.exchange(
+        client, grant_type="refresh_token",
+        refresh_token=original["refresh_token"],
+    )
+    assert response.status_code == 200
+    assert rpc(client, response.json()["access_token"]).status_code == 200
+    records.filter(rotated_at__isnull=True).update(
+        access_expires_at=expiry, refresh_expires_at=expiry
+    )
+    assert client.get(API).json()["data"]["grant"]["state"] == "oauth_expired"
+    refresh = oauth_fixtures.exchange(
+        client, grant_type="refresh_token",
+        refresh_token=response.json()["refresh_token"],
+    )
+    assert refresh.status_code == 400
+    assert refresh.json()["error"] == "invalid_grant"
 
 
 @pytest.mark.parametrize(

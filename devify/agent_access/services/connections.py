@@ -95,6 +95,21 @@ def issue_token(grant):
     return credential
 
 
+def is_expired_token(value, resource):
+    """Identify an expired direct token for the same resource."""
+    return TOKEN_FORMAT.fullmatch(value) is not None and (
+        McpToken.objects.filter(
+            access_digest=digest(value),
+            access_expires_at__lte=timezone.now(),
+            rotated_at__isnull=True,
+            grant__resource=resource,
+            grant__kind__in=DIRECT_KINDS,
+            grant__revoked_at__isnull=True,
+            grant__user__is_active=True,
+        ).exists()
+    )
+
+
 async def record_direct_read(grant):
     if grant.kind in DIRECT_KINDS and grant.verified_at is None:
         await McpGrant.objects.filter(

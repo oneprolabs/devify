@@ -61,11 +61,12 @@ class DesktopMessageKeysAPIView(APIView):
         if not SpacePermissionService.can_upload(request.user, space):
             return Response({"detail": "Space not found."}, status=404)
         data = request.data
-        if not isinstance(data, dict) or set(data) != {
-            "source_account_id",
-            "queries",
-        }:
+        required = {"source_account_id", "queries"}
+        if not isinstance(data, dict) or set(data) - {"platform"} != required:
             return Response({"detail": "Invalid key query."}, status=400)
+        platform = data.get("platform", "wechat")
+        if platform not in ("wechat", "whatsapp"):
+            return Response({"detail": "Invalid key platform."}, status=400)
         account = data["source_account_id"]
         queries = data["queries"]
         if (
@@ -99,7 +100,9 @@ class DesktopMessageKeysAPIView(APIView):
                     {"detail": "Too many message keys."}, status=400
                 )
             try:
-                found = find_message_keys(space, account, name, keys)
+                found = find_message_keys(
+                    space, account, name, keys, platform=platform
+                )
             except AmbiguousConversation:
                 return Response(
                     {"detail": "Ambiguous conversation."}, status=409

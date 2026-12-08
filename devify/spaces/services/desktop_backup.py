@@ -77,11 +77,11 @@ def save_backup_config(user, space, values):
     return result
 
 
-def find_message_keys(space, account, name, keys):
+def find_message_keys(space, account, name, keys, *, platform="wechat"):
     """Resolve only the requested keys within the existing source scope."""
     conversations = list(
         Conversation.objects.filter(
-            space=space, platform="wechat", source_conversation_id=name
+            space=space, platform=platform, source_conversation_id=name
         )[:2]
     )
     if len(conversations) > 1:
@@ -104,7 +104,9 @@ def find_message_keys(space, account, name, keys):
             for a in aliases
         )
         alias_keys = {item["message_key"] for item in found}
-        if c.source_namespace == account:
+        # WhatsApp ingestion deduplicates canonical keys per conversation,
+        # including when another account uploaded the same group message.
+        if platform == "whatsapp" or c.source_namespace == account:
             rows = Message.objects.filter(
                 conversation=c, message_key__in=set(keys) - alias_keys
             )

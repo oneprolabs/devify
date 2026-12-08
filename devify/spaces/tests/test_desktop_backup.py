@@ -217,3 +217,58 @@ def test_batch_key_lookup_preserves_namespace_and_bounds(fixture):
     )
     payload["queries"][0]["keys"] = ["k"] * 1001
     assert client.post(url, payload, format="json").status_code == 400
+
+
+def test_whatsapp_lookup_uses_conversation_keys_and_scoped_aliases(fixture):
+    from django.utils import timezone
+
+    from chat_domain.models import Conversation, Message, MessageAlias
+
+    client, space, _ = fixture
+    for platform, key in [
+        ("whatsapp", "srv:correct"),
+        ("wechat", "srv:wechat"),
+    ]:
+        conversation = Conversation.objects.create(
+            space=space,
+            platform=platform,
+            source_namespace="first-account",
+            source_conversation_id="test-chat",
+            identity_key=f"{platform}:test-chat",
+        )
+        message = Message.objects.create(
+            conversation=conversation,
+            message_key=key,
+            ingest_seq=1,
+            occurred_at=timezone.now(),
+        )
+        if platform == "whatsapp":
+            for account, alias in [
+                ("local-source", "local:own"),
+                ("other-source", "local:other"),
+            ]:
+                MessageAlias.objects.create(
+                    conversation=conversation,
+                    message=message,
+                    source_namespace=account,
+                    alias_key=alias,
+                )
+    response = client.post(
+        f"/api/v1/spaces/{space.pk}/desktop/message-keys",
+        {
+            "platform": "whatsapp",
+            "source_account_id": "local-source",
+            "queries": [
+                {
+                    "username": "test-chat",
+                    "keys": [
+                        "srv:correct", "srv:wechat", "local:own", "local:other"
+                    ],
+                }
+            ],
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    rows = response.data["data"]["list"][0]["keys"]
+    assert {row["message_key"] for row in rows} == {"srv:correct", "local:own"}

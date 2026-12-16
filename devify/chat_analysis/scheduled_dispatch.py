@@ -7,7 +7,14 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import (
-    BigIntegerField, CharField, Exists, F, OuterRef, Q, Subquery, Value,
+    BigIntegerField,
+    CharField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
 )
 from django.db.models.fields.json import KT, KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
@@ -135,8 +142,9 @@ def _unquoted_completion_candidate(prefix):
         suggestion__event__space_id=OuterRef(
             f"{prefix}conversation__space_id",
         ),
-        suggestion__event__status__in=(Event.Status.OPEN,
-                                      Event.Status.IN_PROGRESS),
+        suggestion__event__status__in=(
+            Event.Status.OPEN, Event.Status.IN_PROGRESS,
+        ),
         suggestion__event__entity_key__regex=r"^inc[0-9]{3,}$",
         suggestion__event__last_activity_at__lte=OuterRef(
             f"{prefix}occurred_at",
@@ -149,6 +157,9 @@ def _completion_priority(boundary, prefix=""):
     stamp = f"{prefix}occurred_at"
     anchored = Exists(EventEvidence.objects.filter(
         message_id=OuterRef(f"{prefix}reply_to_id"),
+        message__conversation_id=OuterRef(f"{prefix}conversation_id"),
+        message__orphaned_at__isnull=True,
+        event__status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS),
         event__space_id=OuterRef(f"{prefix}conversation__space_id"),
         event__last_activity_at__lte=OuterRef(stamp),
     ))
@@ -185,6 +196,17 @@ def _for_lane(messages, lane, boundary, prefix=""):
     )
 
 
+def _first_origin(origins, lane, boundary):
+    origins = origins.order_by("created_at", "pk")
+    if lane == RECENT_LANE:
+        completion = origins.filter(
+            _completion_priority(boundary, "message__"),
+        ).first()
+        if completion is not None:
+            return completion, True
+    return _for_lane(origins, lane, boundary, "message__").first(), False
+
+
 def _admission_users(eligible):
     last_batch = (
         AnalysisJob.objects.filter(created_by_id=OuterRef("pk"))
@@ -202,7 +224,7 @@ def _admission_users(eligible):
 
 
 def _admit_scheduled_round(boundary):
-    """Choose at most one initial job per eligible user at the existing slot."""
+    """Choose at most one initial job per eligible user for this slot."""
     pending = _pending_origins(boundary)
     partials = _retryable_partials()
     active = AnalysisJob.objects.filter(
@@ -378,7 +400,7 @@ def _promotable_history(boundary):
 
 
 def _promote_history_feedback(user_id, boundary, *, space_id=None):
-    """Transfer existing reservations while holding the global dispatch lock."""
+    """Transfer existing reservations under the global dispatch lock."""
     candidates = _promotable_history(boundary).filter(
         job__created_by_id=user_id,
     )
@@ -413,6 +435,7 @@ def _promote_history_feedback(user_id, boundary, *, space_id=None):
             "scheduled_message_scope": True,
             "boundary": boundary.isoformat(),
             "analysis_lane": RECENT_LANE,
+            "completion_priority": True,
         },
     )
     moved = AnalysisJobMessage.objects.filter(
@@ -473,19 +496,14 @@ def schedule_user(
                         lambda: dispatch_analysis_job(promoted),
                     )
                 return promoted
-        origin = (
-            _for_lane(
-                _pending_origins(input_cutoff, user_id, space_id=space_id),
-                lane, input_cutoff, "message__",
-            )
-            .select_related(
-                "message__conversation__space",
-                "upload_item__batch__uploaded_by",
-            )
-            .order_by("created_at", "pk")
-            .first()
+        origins = _pending_origins(
+            input_cutoff, user_id, space_id=space_id,
+        ).select_related(
+            "message__conversation__space",
+            "upload_item__batch__uploaded_by",
         )
-        if partial and (
+        origin, prioritised = _first_origin(origins, lane, input_cutoff)
+        if partial and not prioritised and (
             origin is None or partial.updated_at <= origin.created_at
         ):
             return schedule_conversation(
@@ -529,16 +547,24 @@ def freeze_scheduled_input(job, *, input_boundary=None):
             return locked
         boundary = input_boundary or timezone.now()
         lane = locked.specification.get("analysis_lane")
-        origin = (
-            _for_lane(
-                _pending_origins(
-                    boundary, job.created_by_id, space_id=locked.space_id,
-                ),
-                lane, boundary, "message__",
-            )
-            .order_by("created_at", "pk")
-            .first()
+        origins = _pending_origins(
+            boundary, job.created_by_id, space_id=locked.space_id,
         )
+        origin = None
+        if lane == HISTORY_LANE:
+            # An unfrozen wakeup can take recent arrivals in its own space.
+            active = AnalysisJob.objects.filter(
+                created_by_id=job.created_by_id,
+                state__in=(
+                    AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING,
+                ),
+            )
+            if not _lane_jobs(active, RECENT_LANE).exists():
+                origin, _ = _first_origin(origins, RECENT_LANE, boundary)
+                if origin is not None:
+                    lane = RECENT_LANE
+        if origin is None:
+            origin, _ = _first_origin(origins, lane, boundary)
         if origin is not None:
             locked = (
                 schedule_conversation(
@@ -702,10 +728,17 @@ def schedule_conversation(
             else MAX_MESSAGES_PER_JOB
         )
         limit = min(lane_limit, max(1, settings.CHAT_ANALYSIS_BATCH_MESSAGES))
-        messages = list(
-            _for_lane(eligible_messages, lane, boundary)
-            .order_by("ingest_seq", "pk")[:limit]
-        )
+        # Keep each reservation in ingest order for the worker checkpoint,
+        # but publish completion candidates before analysing normal traffic.
+        ordered = eligible_messages.order_by("ingest_seq", "pk")
+        messages = []
+        if lane == RECENT_LANE:
+            messages = list(
+                ordered.filter(_completion_priority(boundary))[:limit]
+            )
+        completion_priority = bool(messages)
+        if not messages:
+            messages = list(_for_lane(ordered, lane, boundary)[:limit])
         if not messages:
             return None
         batches = UploadBatch.objects.filter(
@@ -745,6 +778,8 @@ def schedule_conversation(
                 "scheduled_message_scope": True,
                 "boundary": boundary.isoformat(),
                 **({"analysis_lane": lane} if lane else {}),
+                **({"completion_priority": True} if completion_priority
+                   else {}),
             },
         )
         if existing_job is not None:
@@ -753,6 +788,9 @@ def schedule_conversation(
             job.end_seq = messages[-1].ingest_seq
             job.specification = {
                 **job.specification,
+                **({"analysis_lane": lane} if lane else {}),
+                **({"completion_priority": True} if completion_priority
+                   else {}),
                 "chat_analysis_preferences": get_analysis_preferences(
                     conversation.space,
                 ),

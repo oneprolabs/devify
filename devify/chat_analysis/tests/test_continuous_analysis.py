@@ -9,11 +9,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
-from chat_analysis.models import AnalysisExecutionSlot, AnalysisJob, Event
 from chat_analysis.execution import execute_analysis_job
+from chat_analysis.models import AnalysisExecutionSlot, AnalysisJob, Event
 from chat_analysis.observability import job_timings
 from chat_analysis.scheduled_dispatch import schedule_conversation
-from chat_analysis.schedule_window import BEIJING
 from chat_analysis.tasks import (
     execute_analysis_job_task,
     run_due_scheduled_analysis_task,
@@ -49,7 +48,8 @@ def scheduled(settings):
 
 def _run_at_next_hour():
     slot = timezone.now().replace(minute=0, second=0, microsecond=0)
-    with patch("django.utils.timezone.now", return_value=slot + timedelta(hours=1)):
+    next_hour = slot + timedelta(hours=1)
+    with patch("django.utils.timezone.now", return_value=next_hour):
         return run_due_scheduled_analysis_task.run()
 
 
@@ -313,13 +313,14 @@ def test_history_yields_at_chunk_boundary_for_same_users_recent_job(settings):
     ).count() == 1
 
 
-def test_scheduled_tick_publishes_recent_before_admitting_more(
-    scheduled,
+def test_scheduled_tick_publishes_ready_batches_before_admission(
+    scheduled, settings,
 ):
+    settings.CHAT_ANALYSIS_BATCH_SECONDS = 40
     called = []
 
-    def publish(**kwargs):
-        called.append(kwargs.get("lane") or "all")
+    def publish(*, time_limit, lane=None):
+        called.append(("publish", lane, time_limit))
         return 0
 
     def wake():
@@ -328,11 +329,16 @@ def test_scheduled_tick_publishes_recent_before_admitting_more(
 
     with (
         patch("chat_analysis.tasks.recover_expired_analysis_jobs"),
-        patch("chat_analysis.tasks.publish_ready_event_batches",
-              side_effect=publish),
-        patch("chat_analysis.scheduled_dispatch.dispatch_due_analysis",
-              side_effect=wake),
+        patch("chat_analysis.tasks.monotonic", side_effect=[100, 104]),
+        patch(
+            "chat_analysis.tasks.publish_ready_event_batches",
+            side_effect=publish,
+        ),
+        patch(
+            "chat_analysis.scheduled_dispatch.dispatch_due_analysis",
+            side_effect=wake,
+        ),
         patch("chat_analysis.tasks.dispatch_pending_analysis"),
     ):
         run_due_scheduled_analysis_task.run()
-    assert called == ["recent", "admit", "all"]
+    assert called == [("publish", None, 15), "admit", ("publish", None, 36)]

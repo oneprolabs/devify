@@ -26,6 +26,7 @@ from chat_analysis.task_status import (
 from chat_analysis.topic_scheduler import run_due_topic_reports
 from chat_analysis.user_dispatch import dispatch_pending_analysis
 
+
 @shared_task(bind=True, max_retries=0)
 def execute_analysis_job_task(self, job_id, worker_id=None):
     """Consume one bounded user batch without chaining new Celery tasks."""
@@ -88,17 +89,21 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
                 or monotonic() - started >= seconds
             ):
                 break
-            following = schedule_user(
-                result.job.created_by_id,
-                datetime.fromisoformat(boundary),
-                space_id=result.job.space_id,
-                dispatch=False,
-                pending_before=input_boundary,
-                lane=(
-                    HISTORY_LANE
-                    if result.job.specification.get("analysis_lane") else None
-                ),
-            )
+            lanes = (HISTORY_LANE if lane else None,)
+            if lane == RECENT_LANE:
+                lanes = (RECENT_LANE, HISTORY_LANE)
+            following = None
+            for next_lane in lanes:
+                following = schedule_user(
+                    result.job.created_by_id,
+                    datetime.fromisoformat(boundary),
+                    space_id=result.job.space_id,
+                    dispatch=False,
+                    pending_before=input_boundary,
+                    lane=next_lane,
+                )
+                if following is not None:
+                    break
             if following is None:
                 break
             current_id = following.pk
@@ -148,8 +153,9 @@ def run_due_scheduled_analysis_task(self):
     recover_expired_analysis_jobs()
     started = monotonic()
     budget = max(1, settings.CHAT_ANALYSIS_BATCH_SECONDS)
-    # Keep publication priority within the same existing scheduled tick.
-    publish_ready_event_batches(lane=RECENT_LANE, time_limit=min(15, budget))
+    # Publish ready batches before new jobs occupy their users' slots.
+    # The publisher itself orders recent batches first.
+    publish_ready_event_batches(time_limit=min(15, budget))
     result = dispatch_due_analysis()
     dispatch_pending_analysis()
     remaining = budget - (monotonic() - started)

@@ -15,6 +15,7 @@ from chat_analysis.execution import (
     _extract_events,
     _message_payload,
     _store_events,
+    claim_analysis_job,
     publish_ready_event_batches,
 )
 from chat_analysis.followups import (
@@ -22,15 +23,24 @@ from chat_analysis.followups import (
     reconsider_after_publication,
 )
 from chat_analysis.models import (
-    AnalysisExecutionSlot, AnalysisJob, AnalysisJobMessage,
-    Event, EventEvidence, EventSuggestion,
+    AnalysisExecutionSlot,
+    AnalysisJob,
+    AnalysisJobMessage,
+    Event,
+    EventEvidence,
+    EventSuggestion,
 )
 from chat_analysis.scheduled_dispatch import (
-    _admit_scheduled_round, _promotable_history, recent_messages,
-    schedule_conversation, schedule_user,
+    _admit_scheduled_round,
+    _promotable_history,
+    freeze_scheduled_input,
+    recent_messages,
+    schedule_conversation,
+    schedule_user,
 )
 from chat_analysis.services import create_note
 from chat_analysis.suggestions import create_event_suggestion
+from chat_analysis.tasks import execute_analysis_job_task
 from chat_analysis.tests.test_e2e_chain import run_scheduled_analysis
 from chat_analysis.tests.test_execution import (
     add_message,
@@ -40,6 +50,7 @@ from chat_analysis.tests.test_execution import (
 )
 from chat_analysis.tests.test_scheduled_dispatch import origin
 from chat_domain.models import Conversation, Message
+from chat_ingestion.services import archive_path
 from chat_ingestion.tests.archives import (
     DEFAULT_MESSAGES,
     DEFAULT_PARTS,
@@ -52,8 +63,8 @@ from chat_ingestion.tests.test_parsing import (
     make_team,
     start_upload,
 )
-from chat_ingestion.services import archive_path
 from core.tracking import LLMTracker
+from spaces.models import SpaceMembership
 
 pytestmark = pytest.mark.django_db
 
@@ -454,6 +465,7 @@ def test_promotes_only_unprocessed_history_rows_without_an_execution_slot(
     donor.state = AnalysisJob.State.QUEUED
     donor.lease_owner = ""
     donor.save(update_fields=("state", "lease_owner"))
+
     def only_this_test_user(eligible):
         return list(User.objects.filter(eligible, pk=owner.pk).values_list(
             "pk", flat=True,
@@ -484,6 +496,124 @@ def test_promotes_only_unprocessed_history_rows_without_an_execution_slot(
     ) is None
 
 
+@pytest.mark.parametrize("same_chat", [True, False])
+def test_completion_candidate_overtakes_a_full_recent_batch(
+    followup_case, settings, same_chat,
+):
+    settings.CHAT_ANALYSIS_BATCH_MESSAGES = 3
+    owner, space, chat, _, _ = followup_case
+    ordinary_chat = chat if same_chat else make_conversation(space, "ordinary")
+    ordinary = [add_message(ordinary_chat, i) for i in range(2, 5)]
+    for row in ordinary:
+        origin(row, owner, space, f"recent-{row.ingest_seq}", timezone.now())
+    _event_with_origin(followup_case, 1, "original")
+    completion, _ = _feedback(followup_case, 5, "original")
+
+    boundary = timezone.now()
+    admitted = schedule_user(
+        owner.pk, boundary, lane="recent", dispatch=False,
+    )
+    admitted.refresh_from_db()
+    assert admitted.conversation_id == chat.pk
+    assert claim_analysis_job(admitted.pk, worker_id="priority-worker")
+    admitted.refresh_from_db()
+    job = freeze_scheduled_input(admitted, input_boundary=boundary)
+    assert job.conversation_id == chat.pk
+    assert job.specification["completion_priority"] is True
+    assert list(job.scheduled_messages.values_list(
+        "message_id", flat=True,
+    )) == [completion.pk]
+    assert not AnalysisJobMessage.objects.filter(message__in=ordinary).exists()
+
+
+@pytest.mark.parametrize("spread_across_chats", [False, True])
+def test_completion_and_normal_messages_share_the_existing_round_budget(
+    followup_case, settings, spread_across_chats,
+):
+    settings.CHAT_ANALYSIS_BATCH_MESSAGES = 3
+    settings.CHAT_ANALYSIS_LLM_ENABLED = True
+    settings.CHAT_ANALYSIS_AUTO_CREATE_EVENTS = False
+    owner, space, chat, _, _ = followup_case
+    second_chat = (
+        make_conversation(space, "more-recent")
+        if spread_across_chats else chat
+    )
+    ordinary = [
+        add_message(chat, 2),
+        add_message(second_chat, 3),
+        add_message(second_chat, 4),
+    ]
+    for row in ordinary:
+        origin(row, owner, space, f"ordinary-{row.ingest_seq}", timezone.now())
+    _event_with_origin(followup_case, 1, "original")
+    feedback, _ = _feedback(followup_case, 5, "original")
+    admitted = schedule_user(
+        owner.pk, timezone.now(), lane="recent", dispatch=False,
+    )
+
+    with (
+        patch("chat_analysis.execution._prepare_chunk", return_value=({}, [])),
+        patch("chat_analysis.tasks.dispatch_pending_analysis"),
+    ):
+        execute_analysis_job_task.run(admitted.pk, worker_id="budget-worker")
+
+    done = AnalysisJobMessage.objects.filter(
+        message__conversation__space=space, completed_at__isnull=False,
+    )
+    assert set(done.values_list("message_id", flat=True)) == {
+        feedback.pk, ordinary[0].pk, ordinary[1].pk,
+    }
+    assert done.get(message=feedback).job_id == admitted.pk
+
+
+def test_priority_completion_publishes_while_another_user_is_queued(
+    followup_case, settings,
+):
+    settings.CHAT_ANALYSIS_LLM_ENABLED = True
+    settings.CHAT_ANALYSIS_AUTO_CREATE_EVENTS = True
+    owner, space, chat, job, note = followup_case
+    event = _event_with_origin(followup_case, 1, "original")
+    message, setup = _feedback(followup_case, 2, "original")
+    setup.delete()
+    boundary = timezone.now().isoformat()
+    specification = {
+        "scheduled_message_scope": True, "boundary": boundary,
+        "analysis_lane": "recent",
+    }
+    job.state = AnalysisJob.State.READY
+    job.specification = {**specification, "completion_priority": True}
+    job.checkpoint = {"event_map_ready": True}
+    job.save(update_fields=("state", "specification", "checkpoint"))
+    create_event_suggestion(
+        actor=owner, note=note, analysis_job=job, title=event.title,
+        summary="INC123 is complete", event_key=event.event_key,
+        status=Event.Status.DONE, source_seqs=[message.ingest_seq],
+    )
+    unrelated = create_event_suggestion(
+        actor=owner, note=note, analysis_job=job, title="New event",
+        summary="Still needs normal reduction", event_key="unrelated-new",
+        status=Event.Status.OPEN, source_seqs=[message.ingest_seq],
+    )
+    other_owner = User.objects.create_user(username="other-priority-user")
+    SpaceMembership.objects.create(
+        space=space, user=other_owner, role=SpaceMembership.Role.MAINTAINER,
+    )
+    other_chat = make_conversation(space, "other-priority-chat")
+    waiting = make_job(space, other_owner, other_chat, key="other-priority")
+    waiting.specification = specification
+    waiting.save(update_fields=("specification",))
+
+    assert publish_ready_event_batches(
+        space_id=space.pk, boundary=boundary, lane="recent",
+    ) == 1
+    event.refresh_from_db()
+    unrelated.refresh_from_db()
+    waiting.refresh_from_db()
+    assert event.status == Event.Status.DONE
+    assert event.evidence.filter(message=message).exists()
+    assert unrelated.status == EventSuggestion.Status.PENDING
+    assert waiting.state == AnalysisJob.State.QUEUED
+
 
 def test_recover_legacy_reply_metadata_verifies_archive_and_is_idempotent(
     followup_case, settings, tmp_path,
@@ -504,16 +634,22 @@ def test_recover_legacy_reply_metadata_verifies_archive_and_is_idempotent(
     batch.save(update_fields=("archive_sha256",))
 
     output = StringIO()
-    call_command("recover_archive_reply_refs", batch=str(batch.uuid), stdout=output)
+    call_command(
+        "recover_archive_reply_refs", batch=str(batch.uuid), stdout=output,
+    )
     pointer.refresh_from_db()
     assert "recoverable=1" in output.getvalue()
     assert "analysis_reference" not in pointer.record_locator
     archive_path(batch).write_bytes(archived + b"changed")
     with pytest.raises(CommandError, match="checksum"):
-        call_command("recover_archive_reply_refs", batch=str(batch.uuid), apply=True)
+        call_command(
+            "recover_archive_reply_refs", batch=str(batch.uuid), apply=True,
+        )
     archive_path(batch).write_bytes(archived)
 
-    call_command("recover_archive_reply_refs", batch=str(batch.uuid), apply=True)
+    call_command(
+        "recover_archive_reply_refs", batch=str(batch.uuid), apply=True,
+    )
     pointer.refresh_from_db()
     assert pointer.record_locator["analysis_reference"] == {
         "namespace": "account:local-account-1",

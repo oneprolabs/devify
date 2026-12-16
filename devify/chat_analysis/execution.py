@@ -1333,7 +1333,9 @@ def _extract_events(job, messages, payload, language):
             updates = resolve_participant_evidence(
                 event.get("participant_updates"), messages, cited, roles,
                 _message_texts, action_refs,
-                recover_handoffs=event.get("status") in ("open", "in_progress"),
+                recover_handoffs=(
+                    event.get("status") in ("open", "in_progress")
+                ),
             )
         event = {**event, "_participant_evidence": updates}
         if deferred:
@@ -1621,6 +1623,20 @@ def _publish_event_batch(space_id, boundary, *, lane=None, time_limit=None):
     else:
         pending = pending.filter(lane_text=lane)
 
+    # Only close an existing task early. New events still wait for the
+    # complete lane so reduction can deduplicate them across users.
+    completion_only = _active_batch_jobs(space_id, boundary, lane)
+    if completion_only:
+        if lane != RECENT_LANE:
+            return False
+        pending = pending.filter(
+            analysis_job__specification__completion_priority=True,
+            proposed_status=Event.Status.DONE,
+        ).filter(Exists(Event.objects.filter(
+            space_id=space_id, event_key=OuterRef("event_key"),
+            status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS),
+        )))
+
     def current_candidates():
         return list(
             pending.select_related(
@@ -1630,8 +1646,6 @@ def _publish_event_batch(space_id, boundary, *, lane=None, time_limit=None):
             ).order_by("pk")
         )
 
-    if _active_batch_jobs(space_id, boundary, lane):
-        return False
     candidates = current_candidates()
     if not candidates:
         return False
@@ -1640,26 +1654,39 @@ def _publish_event_batch(space_id, boundary, *, lane=None, time_limit=None):
         return False
     started = time.monotonic()
     try:
-        progress, save_progress = _reduction_progress(
-            job,
-            candidates,
-            publication=True,
-            time_limit=time_limit,
-        )
-        groups = prepare_event_reduction(
-            job,
-            candidates,
-            call_json=_call_json,
-            progress=progress,
-            save_progress=save_progress,
-        )
+        if completion_only:
+            groups = [[candidate] for candidate in candidates]
+        else:
+            progress, save_progress = _reduction_progress(
+                job,
+                candidates,
+                publication=True,
+                time_limit=time_limit,
+            )
+            groups = prepare_event_reduction(
+                job,
+                candidates,
+                call_json=_call_json,
+                progress=progress,
+                save_progress=save_progress,
+            )
         with dispatch_lock():
             Space.objects.select_for_update().only("pk").get(pk=space_id)
             if not publication_slot_valid(job):
                 raise AnalysisLeaseLost("Event publication lease expired.")
-            if _active_batch_jobs(space_id, boundary, lane) or [
-                item.pk for item in candidates
-            ] != [item.pk for item in current_candidates()]:
+            if completion_only:
+                keys = {item.event_key for item in candidates}
+                locked_keys = set(Event.objects.select_for_update().filter(
+                    space_id=space_id, event_key__in=keys,
+                    status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS),
+                ).order_by("pk").values_list("event_key", flat=True))
+                if keys != locked_keys:
+                    return False
+            elif _active_batch_jobs(space_id, boundary, lane):
+                return False
+            if [item.pk for item in candidates] != [
+                item.pk for item in current_candidates()
+            ]:
                 return False
             _apply_reduced_groups(job, candidates, groups)
             if lane:

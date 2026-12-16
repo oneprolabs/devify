@@ -44,7 +44,7 @@ def _reply_origins():
 
 
 def archived_reply_with_event(message_id, *, event_id=None):
-    """Match archive replies within the same conversation, uploader and source."""
+    """Match replies in the same conversation, uploader and source."""
     targets = _archive_origins().filter(
         message__conversation_id=OuterRef("message__conversation_id"),
         upload_item__batch__uploaded_by_id=OuterRef(
@@ -59,6 +59,7 @@ def archived_reply_with_event(message_id, *, event_id=None):
     )
     if event_id is None:
         links = links.filter(
+            event__status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS),
             event__last_activity_at__lte=OuterRef(
                 OuterRef("message__occurred_at"),
             ),
@@ -199,7 +200,10 @@ def reconcile_completion(suggestion):
         reference__in=actions.filter(state="done").values("reference"),
     )
     has_open_action = still_open.exists()
-    if not target and not has_open_action and event.status != Event.Status.DONE:
+    if (
+        not target and not has_open_action
+        and event.status != Event.Status.DONE
+    ):
         # A matching incident number without a grounded action is not enough.
         return
     status = Event.Status.DONE

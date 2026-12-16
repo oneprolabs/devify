@@ -14,7 +14,10 @@ from chat_domain.models import Message, MessageOrigin
 from chat_ingestion.models import UploadBatch
 from chat_ingestion.package import MESSAGES_MEMBER, ChatPackage, PackageError
 from chat_ingestion.parsing import (
-    ArchiveParseError, _choice, _string, _validate_manifest,
+    ArchiveParseError,
+    _choice,
+    _string,
+    _validate_manifest,
 )
 from chat_ingestion.services import archive_path
 
@@ -23,12 +26,16 @@ def _read_references(path: Path, batch, origins):
     by_line = {}
     for origin in origins:
         line = origin.record_locator.get("line")
-        if type(line) is int and line > 0 and origin.locator_key == f"line:{line}":
+        if (
+            type(line) is int and line > 0
+            and origin.locator_key == f"line:{line}"
+        ):
             by_line[line] = origin
     if not by_line:
         return []
     with path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != batch.archive_sha256:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != batch.archive_sha256:
             raise CommandError("The retained archive checksum does not match.")
     references = []
     last_line = max(by_line)
@@ -62,7 +69,9 @@ def _read_references(path: Path, batch, origins):
 
 
 class Command(BaseCommand):
-    help = "Recover reply metadata for one retained upload (dry-run by default)."
+    help = (
+        "Recover reply metadata for one retained upload (dry-run by default)."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--batch", required=True, type=UUID)
@@ -72,7 +81,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         if not 1 <= options["limit"] <= 500 or options["after_origin"] < 0:
-            raise CommandError("Use a limit between 1 and 500 and a valid cursor.")
+            raise CommandError(
+                "Use a limit between 1 and 500 and a valid cursor."
+            )
         batch = UploadBatch.objects.filter(
             uuid=options["batch"], status=UploadBatch.Status.COMPLETED,
         ).first()
@@ -97,7 +108,9 @@ class Command(BaseCommand):
         try:
             references = _read_references(archive_path(batch), batch, origins)
         except (OSError, PackageError, ArchiveParseError):
-            raise CommandError("The retained archive could not be verified.") from None
+            raise CommandError(
+                "The retained archive could not be verified."
+            ) from None
         written = 0
         if options["apply"]:
             with transaction.atomic():
@@ -106,16 +119,22 @@ class Command(BaseCommand):
                     archive_sha256=batch.archive_sha256,
                 ).exists()
                 if not unchanged:
-                    raise CommandError("The upload changed; rerun the dry-run.")
+                    raise CommandError(
+                        "The upload changed; rerun the dry-run."
+                    )
                 for pk, reference in references:
                     origin = MessageOrigin.objects.select_for_update().filter(
                         pk=pk, upload_item__batch_id=batch.pk,
                         message__conversation__space_id=batch.space_id,
                     ).first()
-                    if origin is None or "analysis_reference" in origin.record_locator:
+                    if (
+                        origin is None
+                        or "analysis_reference" in origin.record_locator
+                    ):
                         continue
                     origin.record_locator = {
-                        **origin.record_locator, "analysis_reference": reference,
+                        **origin.record_locator,
+                        "analysis_reference": reference,
                     }
                     origin.save(update_fields=("record_locator",))
                     written += 1

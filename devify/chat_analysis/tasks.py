@@ -6,12 +6,18 @@ from time import monotonic
 from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
+from django_celery_beat.models import PeriodicTask
 
 from chat_analysis.execution import (
     execute_analysis_job,
     publish_ready_event_batches,
 )
 from chat_analysis.models import AnalysisJob
+from chat_analysis.schedule_window import (
+    EVENT_TICK_NAME,
+    HISTORY_LANE,
+    RECENT_LANE,
+)
 from chat_analysis.summaries.tasks import generate_chat_summary  # noqa: F401
 from chat_analysis.task_status import (
     recover_expired_analysis_jobs,
@@ -64,6 +70,18 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
                 0, processed - before.get("messages_processed", 0)
             )
             boundary = result.job.specification.get("boundary")
+            lane = result.job.specification.get("analysis_lane")
+            if (
+                boundary and lane == RECENT_LANE
+                and result.job.state == AnalysisJob.State.READY
+            ):
+                publication_budget = seconds - (monotonic() - started)
+                if publication_budget > 0:
+                    publish_ready_event_batches(
+                        space_id=result.job.space_id, boundary=boundary,
+                        lane=RECENT_LANE, time_limit=publication_budget,
+                    )
+                    result.job.refresh_from_db(fields=("state",))
             if (
                 result.job.state != AnalysisJob.State.READY
                 or not boundary
@@ -71,13 +89,21 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
                 or monotonic() - started >= seconds
             ):
                 break
-            following = schedule_user(
-                result.job.created_by_id,
-                datetime.fromisoformat(boundary),
-                space_id=result.job.space_id,
-                dispatch=False,
-                pending_before=input_boundary,
-            )
+            lanes = (HISTORY_LANE if lane else None,)
+            if lane == RECENT_LANE:
+                lanes = (RECENT_LANE, HISTORY_LANE)
+            following = None
+            for next_lane in lanes:
+                following = schedule_user(
+                    result.job.created_by_id,
+                    datetime.fromisoformat(boundary),
+                    space_id=result.job.space_id,
+                    dispatch=False,
+                    pending_before=input_boundary,
+                    lane=next_lane,
+                )
+                if following is not None:
+                    break
             if following is None:
                 break
             current_id = following.pk
@@ -95,7 +121,7 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
             "claimed": True,
         }
     finally:
-        # Feed already-admitted users; deferred retries stay gated until due.
+        # Feed only jobs admitted to a round; never open one on completion.
         dispatch_pending_analysis()
 
 
@@ -120,10 +146,21 @@ def run_due_scheduled_analysis_task(self):
     """
     from chat_analysis.scheduled_dispatch import dispatch_due_analysis
 
+    if PeriodicTask.objects.filter(
+        name=EVENT_TICK_NAME, enabled=False,
+    ).exists():
+        return {"jobs": 0}
     recover_expired_analysis_jobs()
-    publish_ready_event_batches()
+    started = monotonic()
+    budget = max(1, settings.CHAT_ANALYSIS_BATCH_SECONDS)
+    # Publish ready batches before new jobs occupy their users' slots.
+    # The publisher itself orders recent batches first.
+    publish_ready_event_batches(time_limit=min(15, budget))
     result = dispatch_due_analysis()
     dispatch_pending_analysis()
+    remaining = budget - (monotonic() - started)
+    if remaining > 0:
+        publish_ready_event_batches(time_limit=remaining)
     return result
 
 

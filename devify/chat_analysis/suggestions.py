@@ -57,6 +57,7 @@ def create_event_suggestion(
     tags=None,
     source_seqs=None,
     participant_evidence=None,
+    deferred=False,
 ):
     ensure_can_contribute(actor, note.space)
     canonical_key = canonical_event_key(event_key, title=title)
@@ -74,11 +75,16 @@ def create_event_suggestion(
             "title": title,
             "summary": summary,
             "entity_key": canonical_entity_key(
-                entity_key or entity_from_text(title, canonical_key)
+                entity_key if deferred
+                else entity_key or entity_from_text(title, canonical_key)
             ),
             "proposed_status": status or "",
             "proposed_tags": list(tags or []),
             "source_seqs": list(source_seqs or []),
+            "status": (
+                EventSuggestion.Status.DEFERRED if deferred
+                else EventSuggestion.Status.PENDING
+            ),
         },
     )
     if created and participant_evidence:

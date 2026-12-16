@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils.html import format_html_join
 
 from chat_analysis.models import (
     AnalysisJob,
@@ -12,6 +13,7 @@ from chat_analysis.models import (
     ReportItemSource,
     ReportSection,
 )
+from chat_analysis.observability import analysis_backlog, job_timings
 
 
 @admin.register(AnalysisJob)
@@ -26,7 +28,30 @@ class AnalysisJobAdmin(admin.ModelAdmin):
     )
     list_filter = ("state",)
     search_fields = ("request_key", "uuid", "lease_owner")
-    readonly_fields = [field.name for field in AnalysisJob._meta.fields]
+    readonly_fields = ["phase_timings"] + [
+        field.name for field in AnalysisJob._meta.fields
+    ]
+    change_list_template = "admin/chat_analysis/analysisjob/change_list.html"
+
+    def changelist_view(self, request, extra_context=None):
+        if self.has_view_or_change_permission(request):
+            extra_context = {
+                **(extra_context or {}),
+                "analysis_backlog": analysis_backlog(),
+            }
+        return super().changelist_view(request, extra_context=extra_context)
+
+    @admin.display(description="Analysis stages")
+    def phase_timings(self, job):
+        return format_html_join(
+            "",
+            "<div>{}: {}</div>",
+            (
+                (label, f"{value:.3f}" if isinstance(value, float) else value)
+                for label, value in job_timings(job).items()
+                if value is not None
+            ),
+        )
 
 
 @admin.register(Note)

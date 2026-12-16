@@ -1,0 +1,17 @@
+{% extends "admin/change_list.html" %}
+{% block content %}
+  {% if analysis_backlog %}
+    <p>
+      Pending messages: {{ analysis_backlog.pending }} ·
+      Historical: {{ analysis_backlog.historical }} ·
+      Recent: {{ analysis_backlog.recent }} ·
+      Oldest parsed: {{ analysis_backlog.oldest|default_if_none:"—" }} ·
+      Longest recent wait (s): {{ analysis_backlog.recent_wait_seconds|floatformat:0|default:"—" }}
+    </p>
+    <p>
+      Continuous analysis failures: {{ analysis_backlog.failures }} ·
+      Retries: {{ analysis_backlog.retries }}
+    </p>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

@@ -241,10 +241,11 @@ data.dev
 cache.dev
 
 *.bak
-# Ignore HTML files except email templates
+# Ignore generated HTML except application templates
 *.html
 !ui/index.html
 !devify/accounts/templates/**/*.html
+!devify/chat_analysis/templates/**/*.html
 !devify/threadline/templates/**/*.html
 
 /TODO.md

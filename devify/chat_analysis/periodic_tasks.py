@@ -4,6 +4,7 @@ Register chat analysis periodic tasks with the project registry.
 
 from celery.schedules import crontab
 
+from chat_analysis.schedule_window import EVENT_TICK_NAME
 from core.periodic_registry import TASK_REGISTRY
 
 
@@ -23,9 +24,8 @@ def register_periodic_tasks():
         task="chat_analysis.tasks.run_due_topic_reports_task",
         schedule=crontab(minute="*"),
     )
-    # Event admission, recovery and continuation share the hourly tick.
     TASK_REGISTRY.add(
-        name="chat-analysis-run-due-scheduled-analysis",
+        name=EVENT_TICK_NAME,
         task="chat_analysis.tasks.run_due_scheduled_analysis_task",
         schedule=crontab(minute="0"),
     )

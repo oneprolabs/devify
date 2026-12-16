@@ -6,15 +6,19 @@ from datetime import UTC, timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models import Case, CharField, F, OuterRef, Q, Subquery, When
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from chat_analysis.models import AnalysisExecutionSlot, AnalysisJob
+from chat_analysis.schedule_window import RECENT_LANE
 
 logger = logging.getLogger(__name__)
 ACTIVE_STATES = (AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING)
 PUBLICATION_LEASE_SECONDS = 300
+HISTORY_MAX_WAIT = timedelta(minutes=5)
 
 
 def next_analysis_hour():
@@ -212,18 +216,37 @@ def dispatch_pending_analysis():
                 .order_by("-updated_at")
                 .values("updated_at")[:1]
             )
-            now = timezone.now().isoformat()
+            now = timezone.now()
             job = (
                 AnalysisJob.objects.filter(state=AnalysisJob.State.QUEUED)
+                .alias(
+                    lane_text=Cast(
+                        KT("specification__analysis_lane"), CharField(),
+                    ),
+                    resume_text=Cast(
+                        KT("checkpoint__resume_after"), CharField(),
+                    ),
+                )
                 .filter(
                     Q(checkpoint__resume_after__isnull=True)
-                    | Q(checkpoint__resume_after__lte=now)
+                    | Q(resume_text__lte=now.isoformat())
                 )
                 .exclude(created_by_id__in=users)
                 .exclude(created_by_id__in=running_users)
-                .annotate(last_work=Subquery(last_work))
+                .annotate(
+                    last_work=Subquery(last_work),
+                    urgency=Case(
+                        When(
+                            Q(lane_text=RECENT_LANE)
+                            | Q(updated_at__lte=now - HISTORY_MAX_WAIT),
+                            then=0,
+                        ),
+                        default=1,
+                    ),
+                )
                 .order_by(
-                    F("last_work").asc(nulls_first=True), "updated_at", "pk"
+                    F("last_work").asc(nulls_first=True),
+                    "urgency", "updated_at", "pk",
                 )
                 .first()
             )

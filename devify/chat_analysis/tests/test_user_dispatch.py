@@ -23,7 +23,7 @@ from chat_analysis.models import (
     AnalysisJobMessage,
     NoteEvidence,
 )
-from chat_analysis.schedule_window import BEIJING
+from chat_analysis.schedule_window import BEIJING, HISTORY_LANE, RECENT_LANE
 from chat_analysis.scheduled_dispatch import dispatch_due_analysis
 from chat_analysis.services import create_analysis_job, retry_analysis_job
 from chat_analysis.task_status import recover_expired_analysis_jobs
@@ -511,7 +511,7 @@ def test_queue_wait_includes_latest_input_and_running_batch_stays_frozen(
     owner, space, conversation = job.created_by, job.space, job.conversation
     job.delete()
     boundary = (
-        timezone.now()
+        (timezone.now() - timedelta(hours=1))
         .astimezone(BEIJING)
         .replace(
             minute=0,
@@ -521,7 +521,10 @@ def test_queue_wait_includes_latest_input_and_running_batch_stays_frozen(
     )
     old = Message.objects.get(conversation=conversation)
     origin(old, owner, space, "round-old", boundary)
-    Message.objects.filter(pk=old.pk).update(created_at=boundary)
+    Message.objects.filter(pk=old.pk).update(
+        created_at=boundary,
+        occurred_at=boundary - timedelta(days=2),
+    )
     MessageOrigin.objects.filter(message=old).update(created_at=boundary)
     during_execution = []
 
@@ -539,28 +542,34 @@ def test_queue_wait_includes_latest_input_and_running_batch_stays_frozen(
         first = AnalysisJob.objects.get(pk=first_id)
         assert first.end_seq == 0
         assert first.specification["snapshot_pending"] is True
+        assert first.specification["analysis_lane"] == HISTORY_LANE
         assert first.scheduled_messages.count() == 0
 
-        # This history arrives after queueing but before the user's turn.
-        queued_upload = add_message(
-            conversation,
-            2,
-            occurred_at=boundary - timedelta(days=400),
-        )
+        # Recent input arrives while the historical wakeup is still queued.
+        queued_upload = add_message(conversation, 2)
         origin(
             queued_upload, owner, space, "round-while-waiting", timezone.now()
         )
         execute_analysis_job_task.run(first_id, worker_id="round-first")
         first.refresh_from_db()
         assert first.end_seq == 2
-        assert first.checkpoint["messages_processed"] == 2
+        assert first.checkpoint["messages_processed"] == 1
         assert first.specification["snapshot_pending"] is False
-        assert first.scheduled_messages.filter(message=queued_upload).exists()
+        assert first.specification["analysis_lane"] == RECENT_LANE
+        assert first.scheduled_messages.filter(
+            message=queued_upload, completed_at__isnull=False,
+        ).exists()
+        historical = AnalysisJobMessage.objects.get(message=old)
+        assert historical.completed_at is not None
+        assert historical.job.specification["analysis_lane"] == HISTORY_LANE
+        assert historical.job.specification["input_boundary"] == (
+            first.specification["input_boundary"]
+        )
         assert not hasattr(during_execution[0], "scheduled_analysis")
 
         # A batch completed during execution waits for the next hourly round.
         send.assert_called_once_with(first_id)
-        next_hour = boundary + timedelta(hours=1)
+        next_hour = boundary + timedelta(hours=2)
         with patch("django.utils.timezone.now", return_value=next_hour):
             dispatch_due_analysis(next_hour, next_hour.strftime("%H:%M"))
             second_id = send.call_args.args[0]
@@ -570,5 +579,5 @@ def test_queue_wait_includes_latest_input_and_running_batch_stays_frozen(
         assert second.state == AnalysisJob.State.READY
         assert second.end_seq == 3
         assert second.checkpoint["messages_processed"] == 1
-    assert AnalysisJob.objects.filter(space=space).count() == 2
+    assert AnalysisJob.objects.filter(space=space).count() == 3
     assert NoteEvidence.objects.filter(note__space=space).count() == 3

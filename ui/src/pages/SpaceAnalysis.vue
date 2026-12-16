@@ -23,6 +23,9 @@
             :remote-filters="true"
             :remote-filter="eventFilter"
             :filtered-total="eventTotal"
+            :personal-todo-supported="personalTodoSupported"
+            :personal-action-pending="personalActionPending"
+            :personal-action-error="personalActionError"
             @filter-change="setEventFilter"
             :selected="selected"
             :loading="loading"
@@ -40,6 +43,7 @@
             @ask="askAboutEvent"
             @load-more="loadMoreEvents"
             @select-citation="openEvidence"
+            @update-personal-action="updatePersonalAction"
           />
           <NoteWorkspace
             v-else-if="activeTab === 'notes'"
@@ -144,6 +148,9 @@ const selected = ref(null)
 const eventsHaveMore = ref(false)
 const eventTotal = ref(null)
 const eventFilter = ref({})
+const personalTodoSupported = ref(false)
+const personalActionPending = ref(false)
+const personalActionError = ref('')
 const requests = usePageRequests()
 const EVENT_PAGE_SIZE = 25
 let eventPage = 1
@@ -188,7 +195,16 @@ const canManage = computed(
       ? space.value.admin_takeover_active
       : ['owner', 'maintainer'].includes(space.value.role))
 )
-const listData = (response) => (response.data.data || response.data).list || []
+function resetUnsupportedPersonalFilter(data) {
+  personalTodoSupported.value = data.personal_todo_supported === true
+  if (personalTodoSupported.value || !eventFilter.value.viewer_relevance)
+    return false
+
+  // An older server may have ignored the personal status filter.
+  const { q } = eventFilter.value
+  eventFilter.value = q ? { q } : {}
+  return true
+}
 
 function tabFromRoute() {
   if (route.query.tab === 'reports' || route.query.report) return 'reports'
@@ -198,7 +214,7 @@ function tabFromRoute() {
 
 let listRequestId = 0
 let detailRequestId = 0
-const loadActive = async ({ useRouteSelection = true } = {}) => {
+const loadActive = async ({ useRouteSelection = true, eventId } = {}) => {
   clearTimeout(filterTimer)
   const requestId = ++listRequestId
   ++detailRequestId
@@ -210,18 +226,22 @@ const loadActive = async ({ useRouteSelection = true } = {}) => {
   if (loadedSpace !== spaceId) {
     items.value = { notes: [], events: [], reports: [] }
     selected.value = null
+    eventFilter.value = {}
+    personalTodoSupported.value = false
     loadedSpace = spaceId
   }
   const previous = selected.value
   error.value = ''
+  personalActionError.value = ''
   listFailed.value = false
   const requestedId =
-    useRouteSelection &&
-    (tab === 'events'
-      ? route.query.event
-      : tab === 'notes'
-        ? route.query.note
-        : route.query.report)
+    eventId ??
+    (useRouteSelection &&
+      (tab === 'events'
+        ? route.query.event
+        : tab === 'notes'
+          ? route.query.note
+          : route.query.report))
   const pinned = tab === 'events' && /^\d+$/.test(String(requestedId || ''))
   if (pinned) void selectItem({ id: requestedId })
   else if (!useRouteSelection) selected.value = null
@@ -240,9 +260,13 @@ const loadActive = async ({ useRouteSelection = true } = {}) => {
             )
           : await spacesApi.getReports(spaceId, { page_size: 100 }, signal)
     if (signal.aborted || requestId !== listRequestId) return
-    items.value[tab] = listData(response)
+    const data = response.data.data || response.data
+    if (tab === 'events' && resetUnsupportedPersonalFilter(data)) {
+      return loadActive({ useRouteSelection, eventId })
+    }
+    items.value[tab] = data.list || []
     if (tab === 'events') {
-      const pagination = (response.data.data || response.data).pagination
+      const { pagination } = data
       eventPage = pagination?.page || 1
       eventTotal.value = pagination?.total ?? items.value.events.length
       eventsHaveMore.value = Boolean(pagination?.next)
@@ -281,6 +305,9 @@ const loadMoreEvents = async () => {
     )
     if (signal.aborted) return
     const data = response.data.data || response.data
+    if (resetUnsupportedPersonalFilter(data)) {
+      return loadActive({ eventId: selected.value?.id })
+    }
     items.value.events = [...items.value.events, ...(data.list || [])]
     eventPage = data.pagination?.page ?? eventPage + 1
     eventsHaveMore.value = Boolean(data.pagination?.next)
@@ -297,6 +324,7 @@ const selectItem = async (item) => {
   const requestId = ++detailRequestId
   const tab = activeTab.value
   selected.value = item.title ? item : null
+  personalActionError.value = ''
   detailLoading.value = true
   const current = () => !signal.aborted && requestId === detailRequestId
   try {
@@ -319,6 +347,39 @@ const selectItem = async (item) => {
       error.value = requestError.response?.data?.detail || t('spaces.loadError')
   } finally {
     if (current()) detailLoading.value = false
+  }
+}
+
+const updatePersonalAction = async (action) => {
+  const event = selected.value
+  if (
+    !personalTodoSupported.value ||
+    event?.can_update_personal_actions !== true ||
+    personalActionPending.value ||
+    loading.value ||
+    detailLoading.value
+  )
+    return
+
+  const spaceId = props.spaceId
+  const signal = requests.start('personal-action')
+  const isCurrentView = () =>
+    !signal.aborted && props.spaceId === spaceId && activeTab.value === 'events'
+  personalActionPending.value = true
+  personalActionError.value = ''
+  try {
+    await spacesApi.updateEventPersonalAction(event.id, action)
+    if (isCurrentView()) {
+      // Keep the detail open even if it no longer matches the list filter.
+      await loadActive({ eventId: selected.value?.id })
+    }
+  } catch (requestError) {
+    if (isCurrentView() && selected.value?.id === event.id) {
+      personalActionError.value =
+        requestError.response?.data?.detail || '无法更新个人待办。'
+    }
+  } finally {
+    personalActionPending.value = false
   }
 }
 
@@ -511,7 +572,6 @@ watch(
       detailLoading.value = false
       return
     }
-    if (loadedSpace !== props.spaceId) eventFilter.value = {}
     const tab = tabFromRoute()
     if (tab !== activeTab.value) selected.value = null
     activeTab.value = tab

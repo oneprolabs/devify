@@ -9,6 +9,8 @@ from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from chat_analysis.event_relevance_queries import with_viewer_todo_status
+from chat_analysis.event_todos import viewer_todos
 from chat_analysis.models import (
     Event,
     EventEvidence,
@@ -27,6 +29,10 @@ so clearly; do not invent people, dates, decisions, or commitments.
 Records were preselected from conversations or time windows named in the
 question; records.scope describes that selection.
 State facts only from records.events, records.notes, and records.messages.
+For the user's own to-dos use viewer_todo_status and viewer_actions, not
+the shared event status or another person's obligations. An unknown
+personal status means the assignment or its completion cannot be confirmed.
+If the context was truncated, do not claim the listed work is exhaustive.
 If prior_turns is present, use them only to understand the question.
 Do not copy facts from them when those facts are not in the records.
 If records.related.other_conversations or records.related.outside_time
@@ -376,6 +382,7 @@ def _empty_context(since, until):
 def question_context(
     *,
     space,
+    viewer_id=None,
     event_ids=None,
     note_ids=None,
     conversation_ids=None,
@@ -428,6 +435,16 @@ def question_context(
     events = events.order_by("-last_activity_at", "-id")
     notes = notes.order_by("-start_at", "-id")
     event_rows = list(events[:101])
+    if viewer_id is not None:
+        # Reserve a few places for outstanding work within the same scope.
+        # A long run of unrelated updates should not hide an older assignment.
+        outstanding = with_viewer_todo_status(events, viewer_id).filter(
+            viewer_todo_status="unfinished",
+        )
+        preferred = {event.pk: event for event in outstanding[:10]}
+        event_rows = list(preferred.values()) + [
+            event for event in event_rows if event.pk not in preferred
+        ]
     note_rows = list(notes[:101])
     rows_truncated = len(event_rows) > 100 or len(note_rows) > 100
     event_rows = event_rows[:100]
@@ -458,6 +475,20 @@ def question_context(
     ]
     allowed_event_ids = {event["id"] for event in selected_events}
     allowed_note_ids = {note["id"] for note in selected_notes}
+    remaining_chars = budget - note_chars - event_chars
+    if viewer_id is not None:
+        todos = viewer_todos(allowed_event_ids, viewer_id)
+        for event in selected_events:
+            personal = todos.get(event["id"], {})
+            event["viewer_todo_status"] = personal.get("viewer_todo_status")
+            actions = event["viewer_actions"] = []
+            for row in personal.get("viewer_actions", []):
+                cost = len(row["action"]) + len(row["kind"])
+                if cost > remaining_chars:
+                    events_truncated = True
+                    break
+                remaining_chars -= cost
+                actions.append({"action": row["action"], "kind": row["kind"]})
     messages = Message.objects.filter(
         conversation__space=space, orphaned_at__isnull=True
     )
@@ -485,7 +516,7 @@ def question_context(
             )
             for message in message_rows
         ],
-        budget - note_chars - event_chars,
+        remaining_chars,
         item_chars,
     )
     selected_messages = [
@@ -548,6 +579,7 @@ def answer_question(
     )
     context = question_context(
         space=space,
+        viewer_id=actor.pk,
         event_ids=event_ids,
         note_ids=note_ids,
         conversation_ids=conversation_ids,

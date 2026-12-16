@@ -14,9 +14,11 @@ from pydantic import Field
 from agent_access.services.oauth import granted_spaces
 from chat_analysis.event_relevance_queries import (
     filter_event_status,
-    with_viewer_relevance,
+    with_viewer_todo_status,
 )
+from chat_analysis.event_todos import viewer_todos
 from chat_analysis.models import Event, Report
+from chat_analysis.report_services import report_viewer_todos
 from threadline.models import EmailMessage
 from threadline.services.space_email import space_email_q
 
@@ -117,17 +119,25 @@ def list_todos(
 ) -> dict:
     """List only chat-derived to-dos assigned to the current user.
 
-    Defaults to unfinished. Filters use last activity (inclusive start,
-    exclusive end). Email to-dos are not supported by this MCP server.
+    Defaults to unfinished. Use viewer_todo_status and viewer_actions for
+    the user's work; status describes the shared event. Time filters use
+    event activity (inclusive start, exclusive end).
+    Email to-dos are not supported by this MCP server.
     Use this tool by default for to-do requests without a specified source.
     """
     space, token = require_space(space_id, "todos:read")
-    events = with_viewer_relevance(
-        Event.objects.filter(space=space), token.grant.user_id
-    ).filter(viewer_relevance="my_todo")
-    events = filter_event_status(events, None if status == "all" else status)
+    user_id = token.grant.user_id
+    events = with_viewer_todo_status(
+        Event.objects.filter(space=space), user_id,
+    ).filter(viewer_todo_status__isnull=False)
+    if status in ("unfinished", "done"):
+        events = events.filter(viewer_todo_status=status)
+    elif status != "all":
+        events = filter_event_status(
+            events.filter(viewer_todo_status="unfinished"), status,
+        )
     events = bounds(events, "last_activity_at", activity_from, activity_before)
-    return paged(
+    result = paged(
         events.order_by("-last_activity_at", "-id"),
         page,
         page_size,
@@ -136,12 +146,16 @@ def list_todos(
             "space_id": str(space.pk),
             "title": row.title,
             "status": row.status,
-            "viewer_relevance": row.viewer_relevance,
+            "viewer_relevance": "my_todo",
             "last_activity_at": date_value(row.last_activity_at),
             "source_url": source("chat-event-detail", event_id=row.pk),
             **bounded_text(row.content, 1200),
         },
     )
+    todos = viewer_todos((item["id"] for item in result["items"]), user_id)
+    for item in result["items"]:
+        item.update(todos.get(item["id"], {}))
+    return result
 
 
 def report_info(row):
@@ -181,7 +195,7 @@ def generated_reports(space):
 
 def get_report(space_id: UUID, report_id: RecordId) -> dict:
     """Read one already generated report in the same authorized space."""
-    space, _ = require_space(space_id, "reports:read")
+    space, token = require_space(space_id, "reports:read")
     row = generated_reports(space).filter(pk=report_id).first()
     if row is None:
         raise ReadError("Generated report not found in the selected space.")
@@ -190,7 +204,10 @@ def get_report(space_id: UUID, report_id: RecordId) -> dict:
         if row.body_format == Report.BodyFormat.HTML
         else row.body
     )
-    return {**report_info(row), **bounded_text(body, 24000)}
+    result = {**report_info(row), **bounded_text(body, 24000)}
+    if "todos:read" in token.scopes:
+        result["viewer_todos"] = report_viewer_todos(row, token.grant.user_id)
+    return result
 
 
 def space_emails(space):

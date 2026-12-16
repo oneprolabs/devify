@@ -42,6 +42,29 @@
               placeholder="搜索事件"
             />
           </label>
+          <div
+            v-if="canFilterPersonal"
+            class="ws-seg"
+            role="group"
+            aria-label="事件范围"
+          >
+            <button
+              type="button"
+              :class="{ on: !personalScope }"
+              :aria-pressed="!personalScope"
+              @click="setPersonalScope(false)"
+            >
+              全部事件
+            </button>
+            <button
+              type="button"
+              :class="{ on: personalScope }"
+              :aria-pressed="personalScope"
+              @click="setPersonalScope(true)"
+            >
+              我的待办
+            </button>
+          </div>
           <div class="ws-seg" role="group" aria-label="事件状态筛选">
             <button
               v-for="filter in filters"
@@ -69,7 +92,7 @@
             class="ws-rail-hint"
           >
             {{
-              events.length || search || activeFilter !== 'all'
+              events.length || search || personalScope || activeFilter !== 'all'
                 ? '没有符合条件的事件。'
                 : '还没有持续事件。整理信息被识别成事件后会出现在这里。'
             }}
@@ -85,12 +108,38 @@
           >
             <span
               class="ws-ring"
-              :class="ringClass(event)"
+              :class="
+                ringClass(
+                  personalScope ? event.viewer_todo_status : event.status
+                )
+              "
               style="margin-top: 3px"
             ></span>
             <span class="ws-row-main">
               <span class="ws-row-title">{{ event.title }}</span>
               <span class="ws-row-sub">{{ eventMeta(event) }}</span>
+              <span
+                v-if="personalScope && event.viewer_actions?.length"
+                class="ws-row-sub break-words"
+              >
+                {{ actionLabel(event.viewer_actions[0]) }}
+                <template v-if="event.viewer_actions.length > 1">
+                  · {{ event.viewer_actions.length }} 项待处理
+                </template>
+              </span>
+              <span
+                v-else-if="
+                  !personalScope &&
+                  personalTodoSupported &&
+                  personalStatusLabel(event)
+                "
+                class="ws-row-sub"
+              >
+                我的待办：{{ personalStatusLabel(event) }}
+                <template v-if="event.viewer_actions?.length">
+                  · {{ event.viewer_actions.length }} 项待处理
+                </template>
+              </span>
             </span>
           </button>
           <button
@@ -159,8 +208,14 @@
           <div v-else class="ws-det-inner">
             <div class="ws-det-intro">
               <div class="ws-state-line">
-                <span class="ws-ring" :class="ringClass(selected)"></span>
-                <span>{{ statusLabel(selected.status) }}</span>
+                <span
+                  class="ws-ring"
+                  :class="ringClass(selected.status)"
+                ></span>
+                <span
+                  >{{ personalTodoSupported ? '事件进度：' : ''
+                  }}{{ statusLabel(selected.status) }}</span
+                >
               </div>
               <h2 class="ws-display">{{ selected.title }}</h2>
               <div class="ws-meta-line">{{ metaLine(selected) }}</div>
@@ -229,6 +284,19 @@
                 ＋ 新建标签
               </button>
             </div>
+
+            <EventPersonalActions
+              v-if="
+                personalTodoSupported &&
+                !detailLoading &&
+                Array.isArray(selected.viewer_completed_actions)
+              "
+              :event="selected"
+              :status-label="personalStatusLabel(selected)"
+              :pending="personalActionPending || loading"
+              :error="personalActionError"
+              @update="emit('update-personal-action', $event)"
+            />
 
             <section class="ws-sect" aria-labelledby="event-timeline-title">
               <div class="ws-sectt">
@@ -325,6 +393,7 @@
 import { computed, ref, watch } from 'vue'
 import PageSpinner from '@/components/ui/PageSpinner.vue'
 import SkeletonRows from '@/components/ui/SkeletonRows.vue'
+import EventPersonalActions from './EventPersonalActions.vue'
 import { usePageRequests } from '@/composables/usePageRequests'
 import { spacesApi } from '@/api/spaces'
 
@@ -341,7 +410,10 @@ const props = defineProps({
   loadingMore: Boolean,
   remoteFilters: Boolean,
   remoteFilter: { type: Object, default: () => ({}) },
-  filteredTotal: { type: Number, default: null }
+  filteredTotal: { type: Number, default: null },
+  personalTodoSupported: Boolean,
+  personalActionPending: Boolean,
+  personalActionError: { type: String, default: '' }
 })
 const emit = defineEmits([
   'select',
@@ -352,18 +424,44 @@ const emit = defineEmits([
   'ask',
   'load-more',
   'select-citation',
-  'filter-change'
+  'filter-change',
+  'update-personal-action'
 ])
 
 const localFilter = ref({})
 const currentFilter = computed(() =>
   props.remoteFilters ? props.remoteFilter : localFilter.value
 )
+const canFilterPersonal = computed(
+  () => props.remoteFilters && props.personalTodoSupported
+)
+const personalScope = computed(
+  () =>
+    canFilterPersonal.value &&
+    currentFilter.value.viewer_relevance === 'my_todo'
+)
 const updateFilter = (changes) => {
-  const { q, status } = { ...currentFilter.value, ...changes }
-  const filter = { ...(q && { q }), ...(status && { status }) }
+  const { q, status, viewer_relevance, viewer_todo_status } = {
+    ...currentFilter.value,
+    ...changes
+  }
+  const filter = q ? { q } : {}
+  if (canFilterPersonal.value && viewer_relevance === 'my_todo') {
+    filter.viewer_relevance = viewer_relevance
+    if (viewer_todo_status) filter.viewer_todo_status = viewer_todo_status
+  } else if (status) {
+    filter.status = status
+  }
   if (props.remoteFilters) emit('filter-change', filter)
   else localFilter.value = filter
+}
+const setPersonalScope = (mine) => {
+  if (mine === personalScope.value) return
+  updateFilter({
+    viewer_relevance: mine ? 'my_todo' : undefined,
+    viewer_todo_status: mine ? 'unfinished' : undefined,
+    status: undefined
+  })
 }
 const search = computed({
   get: () => currentFilter.value.q || '',
@@ -371,11 +469,14 @@ const search = computed({
 })
 const activeFilter = computed({
   get: () =>
-    currentFilter.value.status === 'unfinished'
-      ? 'open'
-      : currentFilter.value.status || 'all',
+    (personalScope.value
+      ? currentFilter.value.viewer_todo_status
+      : currentFilter.value.status) || 'all',
   set: (value) =>
-    updateFilter({ status: { open: 'unfinished', done: 'done' }[value] })
+    updateFilter({
+      [personalScope.value ? 'viewer_todo_status' : 'status']:
+        value === 'all' ? undefined : value
+    })
 })
 const mobileDetail = ref(false)
 const tags = ref([])
@@ -397,13 +498,25 @@ const summaryText = computed(() => {
 const openCount = computed(
   () => props.events.filter((item) => item.status !== 'done').length
 )
+const personalStatusLabels = {
+  unfinished: '未完成',
+  done: '已完成',
+  unknown: '待确认'
+}
+const personalStatusLabel = (event) =>
+  personalStatusLabels[event.viewer_todo_status] || ''
+const actionLabel = (item) =>
+  `${item.kind === 'follow_up' ? '跟进：' : ''}${item.action}`
 const filters = computed(() => [
-  { value: 'open', label: '未完成', count: openCount.value },
+  { value: 'unfinished', label: '未完成', count: openCount.value },
   {
     value: 'done',
     label: '已完成',
     count: props.events.length - openCount.value
   },
+  ...(personalScope.value
+    ? [{ value: 'unknown', label: personalStatusLabels.unknown }]
+    : []),
   { value: 'all', label: '全部', count: props.events.length }
 ])
 const filtered = computed(() =>
@@ -422,10 +535,8 @@ const filtered = computed(() =>
 const statusLabel = (status) =>
   ({ open: '未完成', in_progress: '进行中', done: '已完成' })[status] ||
   '状态未设置'
-const ringClass = (event) => {
-  if (event.status === 'done') return 'done'
-  return event.status === 'in_progress' ? 'rel' : ''
-}
+const ringClass = (status) =>
+  ({ done: 'done', in_progress: 'rel', unfinished: 'mine' })[status] || ''
 const formatDate = (value) =>
   value
     ? new Date(value).toLocaleString('zh-CN', {
@@ -446,10 +557,11 @@ const formatShort = (value) =>
       })
     : '—'
 const eventMeta = (event) => {
-  const stamp = event.last_activity_at || event.opened_at
-  return stamp
-    ? `${statusLabel(event.status)} · ${formatShort(stamp)}`
+  const label = personalScope.value
+    ? personalStatusLabel(event) || '无个人待办'
     : statusLabel(event.status)
+  const stamp = event.last_activity_at || event.opened_at
+  return stamp ? `${label} · ${formatShort(stamp)}` : label
 }
 const metaLine = (event) => {
   const parts = []

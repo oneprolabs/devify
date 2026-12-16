@@ -15,6 +15,7 @@ from chat_analysis.api_serializers import (
     EventCreateSerializer,
     EventEvidenceSerializer,
     EventNoteSerializer,
+    EventPersonalActionSerializer,
     EventRelationCreateSerializer,
     EventRelationSerializer,
     EventSerializer,
@@ -38,10 +39,13 @@ from chat_analysis.event_filters import filter_event_text
 from chat_analysis.event_relevance import event_relevance
 from chat_analysis.event_relevance_queries import (
     RELEVANCE_LABELS,
+    TODO_STATUSES,
     filter_event_status,
+    filter_viewer_completion,
     relevance_counts,
     with_viewer_relevance,
 )
+from chat_analysis.event_todos import correct_viewer_action, viewer_todos
 from chat_analysis.models import (
     Event,
     EventNote,
@@ -111,11 +115,20 @@ def _pagination_data(paginator):
     }
 
 
-def _event_data(events, user_id):
-    return EventSerializer(
-        events, many=True,
-        context={"event_relevance": event_relevance(events, user_id)},
+def _event_data(event, user, *, detail=False):
+    todos = viewer_todos([event.pk], user.pk, detail=detail)
+    data = EventSerializer(
+        event, context={
+            "event_relevance": event_relevance([event], user.pk),
+            "viewer_todos": todos,
+        },
     ).data
+    if detail:
+        data.update(todos.get(event.pk, {}))
+        data["can_update_personal_actions"] = (
+            SpacePermissionService.can_upload(user, event.space)
+        )
+    return data
 
 
 def _editable(actor, instance):
@@ -362,9 +375,7 @@ class SpaceEventListCreateAPIView(APIView):
             .prefetch_related("tag_assignments__tag")
             .order_by("-last_activity_at", "-id")
         )
-        events = filter_event_status(
-            events, request.query_params.get("status")
-        )
+        status = request.query_params.get("status")
         tag_key = request.query_params.get("tag_key", "").strip()
         if tag_key:
             events = events.filter(
@@ -389,16 +400,31 @@ class SpaceEventListCreateAPIView(APIView):
             return Response(
                 {"detail": "Invalid viewer_relevance."}, status=400
             )
+        personal_status = request.query_params.get("viewer_todo_status")
+        if personal_status is not None and personal_status not in (
+            *TODO_STATUSES, "all",
+        ):
+            return Response(
+                {"detail": "Invalid viewer_todo_status."}, status=400,
+            )
         query = request.query_params.get("q", "").strip()
         if len(query) > self.max_query_length:
             detail = f"q must be at most {self.max_query_length} characters."
             return Response({"detail": detail}, status=400)
         counts = None
         counts_ms = None
-        if relevance or request.query_params.get(
+        include_counts = relevance or request.query_params.get(
             "include_relevance_counts"
-        ) == "true":
+        ) == "true"
+        if include_counts:
             events = with_viewer_relevance(events, request.user.pk)
+        if relevance or personal_status is not None:
+            events = filter_viewer_completion(
+                events, request.user.pk, status, personal_status,
+            )
+        else:
+            events = filter_event_status(events, status)
+        if include_counts:
             counts_started = perf_counter()
             counts = relevance_counts(events)
             counts_ms = (perf_counter() - counts_started) * 1000
@@ -411,17 +437,22 @@ class SpaceEventListCreateAPIView(APIView):
         page_ms = (perf_counter() - page_started) * 1000
         relevance_started = perf_counter()
         relevance_data = event_relevance(page, request.user.pk)
+        todos = viewer_todos((row.pk for row in page), request.user.pk)
         relevance_ms = (perf_counter() - relevance_started) * 1000
         serialization_started = perf_counter()
         payload = {
             "list": EventSerializer(
                 page,
                 many=True,
-                context={"event_relevance": relevance_data},
+                context={
+                    "event_relevance": relevance_data,
+                    "viewer_todos": todos,
+                },
             ).data,
             "pagination": _pagination_data(paginator),
             "search_supported": True,
             "completion_filter_supported": True,
+            "personal_todo_supported": True,
         }
         serialization_ms = (perf_counter() - serialization_started) * 1000
         if counts is not None:
@@ -482,7 +513,7 @@ class EventDetailAPIView(APIView):
         event = Event.objects.prefetch_related("tag_assignments__tag").get(
             pk=event.pk
         )
-        data = _event_data([event], request.user.pk)[0]
+        data = _event_data(event, request.user, detail=True)
         data["note_ids"] = list(
             event.note_links.order_by("id").values_list("note_id", flat=True)
         )
@@ -549,7 +580,7 @@ class EventDetailAPIView(APIView):
             metadata={"takeover_id": takeover.pk if takeover else None},
         )
         record_activity(request.auth)
-        return Response({"data": _event_data([event], request.user.pk)[0]})
+        return Response({"data": _event_data(event, request.user)})
 
     @transaction.atomic
     def delete(self, request, event_id):
@@ -574,6 +605,33 @@ class EventDetailAPIView(APIView):
             metadata={"takeover_id": takeover.pk if takeover else None},
         )
         return Response(status=204)
+
+
+class EventPersonalActionAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def patch(self, request, event_id):
+        event = get_object_or_404(
+            Event.objects.select_related("space"), pk=event_id,
+        )
+        space, _ = _authorized_space(request.user, event.space_id)
+        if space is None:
+            return Response({"detail": "Event not found."}, status=404)
+        serializer = EventPersonalActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            correct_viewer_action(
+                actor=request.user, event=event, **serializer.validated_data,
+            )
+        except ChatAnalysisPermissionError as error:
+            return Response({"detail": str(error)}, status=403)
+        except ChatAnalysisError as error:
+            return Response({"detail": str(error)}, status=400)
+        record_activity(request.auth)
+        return Response({
+            "data": _event_data(event, request.user, detail=True),
+        })
 
 
 class EventNotesAPIView(APIView):

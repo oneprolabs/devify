@@ -189,7 +189,7 @@ def test_keyword_search_keeps_scoped_badges_and_filters_before_page_two(
 
     scope = {
         "conversation_id": chat.pk, "status": "unfinished",
-        "tag_key": "planned",
+        "tag_key": "planned", "viewer_todo_status": "all",
         "q": "release",
     }
     expected_counts = {"my_todo": 3, "related": 1, "other": 0}

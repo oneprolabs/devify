@@ -3,6 +3,7 @@ from django.urls import path
 from chat_analysis.api_views import (
     EventDetailAPIView,
     EventNotesAPIView,
+    EventPersonalActionAPIView,
     EventRelationDetailAPIView,
     EventTagAssignmentAPIView,
     EventTagDetailAPIView,
@@ -125,6 +126,11 @@ urlpatterns = [
         "events/<int:event_id>",
         EventDetailAPIView.as_view(),
         name="chat-event-detail",
+    ),
+    path(
+        "events/<int:event_id>/personal-actions",
+        EventPersonalActionAPIView.as_view(),
+        name="chat-event-personal-action",
     ),
     path(
         "events/<int:event_id>/notes",

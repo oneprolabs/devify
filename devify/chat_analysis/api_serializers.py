@@ -127,6 +127,8 @@ class EventSerializer(serializers.ModelSerializer):
     tags = serializers.SerializerMethodField()
     viewer_relevance = serializers.SerializerMethodField()
     viewer_evidence_message_ids = serializers.SerializerMethodField()
+    viewer_todo_status = serializers.SerializerMethodField()
+    viewer_actions = serializers.SerializerMethodField()
 
     def get_viewer_relevance(self, obj):
         return self.context.get("event_relevance", {}).get(
@@ -137,6 +139,16 @@ class EventSerializer(serializers.ModelSerializer):
         return self.context.get("event_relevance", {}).get(
             obj.pk, ("other", []),
         )[1]
+
+    def get_viewer_todo_status(self, obj):
+        return self.context.get("viewer_todos", {}).get(obj.pk, {}).get(
+            "viewer_todo_status",
+        )
+
+    def get_viewer_actions(self, obj):
+        return self.context.get("viewer_todos", {}).get(obj.pk, {}).get(
+            "viewer_actions", [],
+        )
 
     def get_tags(self, obj):
         assignments = getattr(obj, "_prefetched_objects_cache", {}).get(
@@ -165,8 +177,17 @@ class EventSerializer(serializers.ModelSerializer):
             "tags",
             "viewer_relevance",
             "viewer_evidence_message_ids",
+            "viewer_todo_status",
+            "viewer_actions",
         )
         read_only_fields = fields
+
+
+class EventPersonalActionSerializer(serializers.Serializer):
+    reference = serializers.CharField(max_length=64, trim_whitespace=False)
+    operation = serializers.ChoiceField(
+        choices=("complete", "end_follow_up", "reopen"),
+    )
 
 
 class EventEvidenceSerializer(serializers.ModelSerializer):

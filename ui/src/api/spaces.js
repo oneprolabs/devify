@@ -124,6 +124,15 @@ export const spacesApi = {
     return api.get(`/v1/events/${eventId}`, { signal })
   },
 
+  updateEventPersonalAction(eventId, { reference, operation }) {
+    // Don't replay a personal action through the auth-refresh interceptor.
+    return api.patch(
+      `/v1/events/${eventId}/personal-actions`,
+      { reference, operation },
+      { _retry: true }
+    )
+  },
+
   getEventNotes(eventId, params = {}) {
     return api.get(`/v1/events/${eventId}/notes`, { params })
   },

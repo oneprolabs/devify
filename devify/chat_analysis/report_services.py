@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from chat_analysis.event_todos import viewer_todos
 from chat_analysis.models import (
     Event,
     Note,
@@ -47,6 +48,27 @@ def _note_snapshot(note):
         "start_at": note.start_at.isoformat() if note.start_at else None,
         "end_at": note.end_at.isoformat() if note.end_at else None,
     }
+
+
+def report_viewer_todos(report, user_id):
+    """Return live personal status without editing the shared report."""
+    linked = ReportItemSource.objects.filter(
+        item__section__report=report,
+        source_kind=ReportItemSource.SourceKind.EVENT,
+    ).order_by().values("event_id")
+    events = list(
+        Event.objects.filter(
+            Q(pk__in=linked)
+            | Q(pk__in=(report.snapshot_ref or {}).get("event_ids", [])),
+            space_id=report.space_id,
+        ).order_by("-last_activity_at", "-id").values("id", "title", "status")
+    )
+    todos = viewer_todos((event["id"] for event in events), user_id)
+    return [
+        {**event, **todos[event["id"]]}
+        for event in events
+        if todos.get(event["id"], {}).get("viewer_todo_status") is not None
+    ]
 
 
 @transaction.atomic

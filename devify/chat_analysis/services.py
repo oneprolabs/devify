@@ -8,6 +8,7 @@ from chat_analysis.keys import canonical_entity_key, canonical_event_key
 from chat_analysis.models import (
     AnalysisJob,
     Event,
+    EventActionOverride,
     EventEvidence,
     EventNote,
     EventRelation,
@@ -444,6 +445,19 @@ def _move_event_citations(source, target):
             question.save(update_fields=changed_fields + ["updated_at"])
 
 
+def _move_event_action_overrides(source, target):
+    for row in EventActionOverride.objects.filter(event=source).iterator():
+        match = EventActionOverride.objects.filter(
+            event=target, user_id=row.user_id, reference=row.reference,
+        ).first()
+        if match is None:
+            EventActionOverride.objects.filter(pk=row.pk).update(event=target)
+        elif (row.updated_at, row.pk) > (match.updated_at, match.pk):
+            EventActionOverride.objects.filter(pk=match.pk).update(
+                state=row.state, updated_at=row.updated_at,
+            )
+
+
 @transaction.atomic
 def merge_events(*, actor, source, target):
     """Fold an event into another and preserve its links."""
@@ -475,6 +489,7 @@ def merge_events(*, actor, source, target):
         ).update(event=target)
     EventSuggestion.objects.filter(event=source).update(event=target)
     ReportItemSource.objects.filter(event=source).update(event=target)
+    _move_event_action_overrides(source, target)
     _move_event_citations(source, target)
     changed = []
     if source.opened_at and (

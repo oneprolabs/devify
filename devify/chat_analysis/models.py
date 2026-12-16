@@ -459,6 +459,7 @@ class Event(models.Model):
     )
     opened_at = models.DateTimeField(null=True, blank=True)
     last_activity_at = models.DateTimeField(null=True, blank=True)
+    status_resolution = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -745,6 +746,7 @@ class EventSuggestion(models.Model):
     title = models.CharField(max_length=500)
     summary = models.TextField()
     proposed_status = models.CharField(max_length=20, blank=True, default="")
+    resolution = models.JSONField(null=True, blank=True)
     proposed_tags = models.JSONField(default=list, blank=True)
     source_seqs = models.JSONField(default=list, blank=True)
     status = models.CharField(
@@ -810,6 +812,9 @@ class EventParticipantEvidence(models.Model):
     state = models.CharField(max_length=10)
     action = models.CharField(max_length=160, blank=True)
     reference = models.CharField(max_length=64, blank=True)
+    quote = models.CharField(max_length=280, null=True, blank=True)
+    # A verified cross-chat completion resolves the original chat's action.
+    assignment_conversation_id = models.PositiveBigIntegerField(null=True)
     kind = models.CharField(
         max_length=10, choices=Kind.choices, db_default=Kind.ACTION,
     )

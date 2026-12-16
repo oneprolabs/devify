@@ -17,7 +17,20 @@ _DATE_TOKEN = re.compile(
     r"(?:(?:19|20)\d{2}[-_]?\d{2}[-_]?\d{2}|(?:19|20)\d{6})"
     r"(?![0-9a-z])"
 )
-_INCIDENT = re.compile(r"\b(?:inc|case|ticket)[-_ ]?(\d{3,})\b", re.IGNORECASE)
+ENTITY_PREFIX = r"(?:inc|case|ticket|order|project)"
+ENTITY_SEPARATOR = r"[-_ \t]*"
+ENTITY_LEFT = r"(?<![a-z0-9])"
+ENTITY_RIGHT = r"(?![a-z0-9])"
+_INCIDENT = re.compile(
+    rf"{ENTITY_LEFT}({ENTITY_PREFIX}){ENTITY_SEPARATOR}"
+    rf"([0-9]{{3,}}){ENTITY_RIGHT}",
+    re.IGNORECASE | re.ASCII,
+)
+_LOCAL_ENTITY = re.compile(
+    rf"(工单|订单|项目)(?:编号|号)?{ENTITY_SEPARATOR}"
+    rf"([0-9]{{3,}}){ENTITY_RIGHT}"
+)
+_LOCAL_NAMESPACES = {"工单": "ticket", "订单": "order", "项目": "project"}
 _MAX_KEY_LENGTH = 200
 
 
@@ -52,9 +65,35 @@ def canonical_entity_key(value):
 
 
 def entity_from_text(*values):
-    """Derive an entity key from free text, e.g. an INC number in a title."""
+    """Return an entity only if the input identifies a single one."""
+    keys = entities_from_text(*values)
+    return next(iter(keys)) if len(keys) == 1 else ""
+
+
+def entities_from_text(*values):
+    """Keep identifiers distinct across namespaces and adjacent CJK text."""
+    keys = set()
     for value in values:
-        match = _INCIDENT.search(str(value or ""))
-        if match:
-            return f"inc{match.group(1)}"
-    return ""
+        text = unicodedata.normalize("NFKC", str(value or ""))
+        keys.update(
+            f"{match[1].lower()}{match[2]}"
+            for match in _INCIDENT.finditer(text)
+        )
+        keys.update(
+            f"{_LOCAL_NAMESPACES[match[1]]}{match[2]}"
+            for match in _LOCAL_ENTITY.finditer(text)
+        )
+    return keys
+
+
+def entity_lookup_keys(keys):
+    """Include legacy INC projections for retrieval, not identity proof."""
+    keys = set(keys)
+    all_keys = keys | {
+        f"inc{match[1]}" for key in keys
+        if (match := re.fullmatch(r"(?:case|ticket)([0-9]+)", key))
+    }
+    return all_keys | {
+        f"{match[1]}-{match[2]}" for key in all_keys
+        if (match := re.fullmatch(rf"({ENTITY_PREFIX})([0-9]+)", key))
+    }

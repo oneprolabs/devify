@@ -49,6 +49,33 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
                 .first()
                 or {}
             )
+            next_recent = None
+
+            def reserve_recent(ready):
+                nonlocal next_recent
+                processed = ready.checkpoint.get("messages_processed", 0)
+                budget_left = remaining - max(
+                    0, processed - before.get("messages_processed", 0),
+                )
+                boundary = ready.specification.get("boundary")
+                if (
+                    not boundary or budget_left <= 0
+                    or monotonic() - started >= seconds
+                ):
+                    return
+                frozen_at = ready.specification.get("input_boundary")
+                cutoff = (
+                    datetime.fromisoformat(frozen_at)
+                    if frozen_at else input_boundary
+                )
+                # Commit readiness and the continuation together, so Beat
+                # cannot publish the first half of a still-active recent lane.
+                next_recent = schedule_user(
+                    ready.created_by_id, datetime.fromisoformat(boundary),
+                    space_id=ready.space_id, dispatch=False,
+                    pending_before=cutoff, lane=RECENT_LANE,
+                )
+
             result = execute_analysis_job(
                 current_id,
                 worker_id=worker,
@@ -57,6 +84,7 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
                 input_boundary=(
                     input_boundary if current_id != job_id else None
                 ),
+                after_ready=reserve_recent,
             )
             if result is None:
                 break
@@ -89,21 +117,16 @@ def execute_analysis_job_task(self, job_id, worker_id=None):
                 or monotonic() - started >= seconds
             ):
                 break
-            lanes = (HISTORY_LANE if lane else None,)
-            if lane == RECENT_LANE:
-                lanes = (RECENT_LANE, HISTORY_LANE)
-            following = None
-            for next_lane in lanes:
+            following = next_recent
+            if following is None:
                 following = schedule_user(
                     result.job.created_by_id,
                     datetime.fromisoformat(boundary),
                     space_id=result.job.space_id,
                     dispatch=False,
                     pending_before=input_boundary,
-                    lane=next_lane,
+                    lane=HISTORY_LANE if lane else None,
                 )
-                if following is not None:
-                    break
             if following is None:
                 break
             current_id = following.pk

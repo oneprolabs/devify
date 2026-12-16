@@ -8,12 +8,7 @@ from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 from django.utils import timezone
 
-from chat_analysis.models import (
-    Event,
-    EventEvidence,
-    EventParticipantEvidence,
-    EventSuggestion,
-)
+from chat_analysis.models import Event, EventEvidence, EventSuggestion
 from chat_domain.models import Message, MessageOrigin
 from chat_ingestion.models import UploadBatch
 from spaces.services import SpacePermissionService
@@ -60,7 +55,7 @@ def archived_reply_with_event(message_id, *, event_id=None):
     if event_id is None:
         links = links.filter(
             event__status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS),
-            event__last_activity_at__lte=OuterRef(
+            message__occurred_at__lt=OuterRef(
                 OuterRef("message__occurred_at"),
             ),
         )
@@ -143,108 +138,78 @@ def reply_targets(space_id, messages):
     return direct
 
 
-@transaction.atomic
-def reconcile_completion(suggestion):
-    """Attach only uniquely grounded feedback; never create a task from it."""
-    from chat_analysis.suggestions import review_event_suggestion
+def inspect_deferred(suggestion, *, event=None):
+    """Read a deferred candidate without making business writes."""
+    from chat_analysis.event_resolution import (
+        assess_resolution,
+        assignment_rows,
+        read_proof,
+        retained_sources,
+        target_for_proof,
+        valid_source,
+    )
 
     if not SpacePermissionService.can_upload(
         suggestion.created_by, suggestion.space,
     ):
-        return
-    proof = suggestion.eventparticipantevidence_set.filter(
-        message__conversation_id=suggestion.analysis_job.conversation_id,
-        message__conversation__space_id=suggestion.space_id,
-        message__orphaned_at__isnull=True,
-    ).select_related("message__reply_to").first()
-    if proof is None:
-        return
-    source = proof.message
-    if not source.occurred_at or source.occurred_at > timezone.now():
-        return
-    target = reply_targets(suggestion.space_id, [source]).get(source.pk)
-    events = Event.objects.filter(space_id=suggestion.space_id)
-    if target is not None:
-        events = events.filter(evidence__message=target)
-    elif suggestion.entity_key and not has_explicit_reply(source):
-        events = events.filter(
-            entity_key=suggestion.entity_key,
-            evidence__message__conversation_id=source.conversation_id,
-            evidence__message__orphaned_at__isnull=True,
-        )
-    else:
-        return
-    ids = list(
-        events.order_by("pk").values_list("pk", flat=True).distinct()[:2]
-    )
-    if len(ids) != 1:
-        return
-
-    event = Event.objects.select_for_update().filter(pk=ids[0]).first()
-    if (
-        not event or not event.opened_at
-        or source.occurred_at < event.opened_at
+        return None, None, "permission"
+    citations = list(suggestion.eventparticipantevidence_set.select_related(
+        "message",
+    ).order_by("pk")[:2])
+    if len(citations) != 1:
+        return None, None, "insufficient"
+    sources = retained_sources(suggestion, [citations[0].message])
+    proof = read_proof(sources, suggestion.resolution or {"kind": "complete"})
+    if proof is None or not valid_source(
+        proof.message, suggestion.space_id, timezone.now(),
     ):
-        return
+        return None, None, "insufficient"
+    replies = reply_targets(suggestion.space_id, sources)
+    event_id = target_for_proof(suggestion.space_id, proof, replies)
+    if not event_id or (event is not None and event_id != event.pk):
+        return None, proof, "conflict"
+    event = event or Event.objects.filter(pk=event_id).first()
+    if event is None:
+        return None, proof, "conflict"
+    outcome, _ = assess_resolution(
+        event, proof, replies, list(assignment_rows(event).prefetch_related(
+            "message__parts",
+        )),
+    )
+    return event, proof, outcome
+
+
+@transaction.atomic
+def reconcile_completion(suggestion, *, event=None, origin="automatic"):
+    """Attach uniquely grounded feedback; never create a task from it."""
+    from chat_analysis.suggestions import review_event_suggestion
+
+    target, _proof, _outcome = inspect_deferred(suggestion, event=event)
+    if target is None:
+        return False
+    target = Event.objects.select_for_update().filter(pk=target.pk).first()
+    if target is None:
+        return False
     suggestion = EventSuggestion.objects.select_for_update().get(
         pk=suggestion.pk,
     )
     if suggestion.status != EventSuggestion.Status.DEFERRED:
-        return
-    actions = EventParticipantEvidence.objects.filter(
-        suggestion__event=event,
-        suggestion__status=EventSuggestion.Status.ACCEPTED,
-        message__orphaned_at__isnull=True,
-    ).exclude(reference="")
-    still_open = actions.filter(state="open").exclude(
-        reference__in=actions.filter(state="done").values("reference"),
-    )
-    has_open_action = still_open.exists()
-    if (
-        not target and not has_open_action
-        and event.status != Event.Status.DONE
+        return False
+    target, proof, outcome = inspect_deferred(suggestion, event=target)
+    if target is None or outcome not in (
+        "complete", "partial", "cancel", "action_cancel", "reopen",
+        "waiting", "unchanged", "stale",
     ):
-        # A matching incident number without a grounded action is not enough.
-        return
-    status = Event.Status.DONE
-    if has_open_action and event.status != Event.Status.DONE:
-        matches = still_open.filter(
-            sender_key=source.sender_key,
-            message__conversation_id=source.conversation_id,
-            message__occurred_at__lte=source.occurred_at,
-        )
-        if target is not None:
-            matches = matches.filter(message=target)
-        matching = list(matches[:2])
-        if len(matching) != 1:
-            return
-        proof.reference = matching[0].reference
-        proof.state = "done"
-        proof.save(update_fields=("reference", "state"))
-        if still_open.exclude(reference=proof.reference).exists():
-            status = Event.Status.IN_PROGRESS
-
-    previous_activity = event.last_activity_at
+        return False
     suggestion.status = EventSuggestion.Status.PENDING
-    suggestion.proposed_status = status
-    suggestion.save(update_fields=("status", "proposed_status"))
-    review_event_suggestion(
-        actor=suggestion.created_by,
-        suggestion=suggestion,
+    suggestion.save(update_fields=("status",))
+    accepted = review_event_suggestion(
+        actor=suggestion.created_by, suggestion=suggestion,
         decision=EventSuggestion.Status.ACCEPTED,
-        source_messages=[source],
-        target_event_key=event.event_key,
+        source_messages=[proof.message],
+        target_event_key=target.event_key, origin=origin,
     )
-    if (
-        status == Event.Status.DONE
-        and (
-            previous_activity is None
-            or source.occurred_at > previous_activity
-        )
-    ):
-        Event.objects.filter(pk=event.pk, status=Event.Status.DONE).update(
-            content=suggestion.summary, updated_at=timezone.now(),
-        )
+    return accepted.status == EventSuggestion.Status.ACCEPTED
 
 
 def reconsider_after_publication(event):
@@ -254,9 +219,6 @@ def reconsider_after_publication(event):
     candidates = EventSuggestion.objects.filter(
         space_id=event.space_id,
         status=EventSuggestion.Status.DEFERRED,
-        analysis_job__conversation_id__in=evidence.values(
-            "message__conversation_id",
-        ),
         analysis_job__state__in=("running", "queued", "ready", "partial"),
     )
     source_ids = evidence.exclude(message__source_message_id="").values(

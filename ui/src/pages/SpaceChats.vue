@@ -285,7 +285,9 @@
                           class="tag"
                           :class="event.status === 'done' ? 'ok' : 'warn'"
                         >
-                          {{ statusLabel(event.status) }}
+                          {{
+                            resolutionLabel(event) || statusLabel(event.status)
+                          }}
                         </span>
                       </div>
                       <article class="event-card">
@@ -565,6 +567,7 @@ import SkeletonRows from '@/components/ui/SkeletonRows.vue'
 import PrivateChatImage from '@/components/spaces/PrivateChatImage.vue'
 import { usePageRequests } from '@/composables/usePageRequests'
 import VoiceBubble from '@/components/spaces/VoiceBubble.vue'
+import { resolutionLabel } from '@/utils/eventStatus'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true }

@@ -4,10 +4,18 @@ import re
 from collections import defaultdict
 from hashlib import sha256
 
-from django.db.models import Exists, F, OuterRef, Q
-from django.db.models.functions import Collate
+from django.db.models import BigIntegerField, Exists, F, OuterRef
+from django.db.models.functions import Coalesce, Collate
 from django.db.models.lookups import Exact
 
+from chat_analysis.completion_evidence import (
+    ACKNOWLEDGMENTS,
+    completed_action_kinds,
+    evidence_clause,
+    has_conflicting_scope,
+    required_action_kinds,
+    scope_matches,
+)
 from chat_analysis.models import (
     EventEvidence,
     EventParticipantEvidence,
@@ -25,18 +33,14 @@ MAX_UPDATES = 12
 MAX_ACTION_CONTEXT = 12
 MAX_VIEWER_EVIDENCE = 20
 KEY_COLLATION = "utf8mb4_nopad_bin"
-ACKNOWLEDGMENTS = frozenset({"1", "收到", "好的", "ok", "嗯", "知道了"})
-_EXPLICIT_COMPLETION = re.compile(
-    r"已(?:经)?(?:全部|顺利)?"
-    r"(?:完成|提交|发送|发出|发给|部署|验收|确认无误|核对完|复核完|交付|解决)"
-    r"|\bI(?:\s+have|['’]ve)?\s+"
-    r"(?:completed|finished|sent|submitted|deployed|verified|delivered)\b",
-    re.IGNORECASE,
+_CONTINUING_ACTION = re.compile(
+    r"仍(?:需|待|未)|还(?:需|没|要)|照常|"
+    r"\bstill (?:needs? to|has to|must|has not|hasn't)\b",
+    re.I,
 )
-_UNCERTAIN_COMPLETION = re.compile(
-    r"没有|并未|尚未|还没|并非|未能|将会|计划|准备|预计|如果|是否|[？?]"
-    r"|\b(?:not|never|will|would|if|once)\b",
-    re.IGNORECASE,
+_NEW_ASSIGNMENT = re.compile(
+    r"重新|再次|改由|新的|\b(?:again|another|new|reassign)\b",
+    re.I,
 )
 # A request to another participant can end with the sender's own handoff.
 _HANDOFF = re.compile(
@@ -49,7 +53,8 @@ _HANDOFF = re.compile(
 
 def _open_actions(records):
     completed = {
-        item["reference"] for item in records if item["state"] == "done"
+        item["reference"] for item in records
+        if item["state"] in ("done", "cancelled")
     }
     return {
         item["reference"]: item
@@ -58,41 +63,35 @@ def _open_actions(records):
     }
 
 
-def add_action_context(job, candidates):
+def add_action_context(job, candidates, messages=(), replies=None):
     """Load unfinished actions for the events already in the prompt."""
     if not candidates:
         return {}
     keys = {item["event_key"] for item in candidates}
     records = defaultdict(list)
-    rows = (
-        EventParticipantEvidence.objects.filter(
-            Q(
-                suggestion__event__space_id=job.space_id,
-                suggestion__event__event_key__in=keys,
-                suggestion__status=EventSuggestion.Status.ACCEPTED,
-            )
-            | Q(
-                suggestion__analysis_job=job,
-                suggestion__event_key__in=keys,
-                suggestion__status=EventSuggestion.Status.PENDING,
-            ),
-            message__orphaned_at__isnull=True,
-        )
-        .order_by("id")
-        .values(
-            "suggestion__event__event_key",
-            "suggestion__event_key",
-            "reference",
-            "action",
-            "state",
-            "sender_key",
-            "sender_name",
-            "message_id",
-            conversation_id=F("message__conversation_id"),
-            occurred_at=F("message__occurred_at"),
-        )
+    from chat_analysis.event_relevance_queries import action_rows
+
+    columns = (
+        "suggestion__event__event_key", "suggestion__event_key", "reference",
+        "action", "state", "kind", "sender_key", "sender_name", "message_id",
     )
-    for item in rows:
+    projection = {
+        "conversation_id": F("message__conversation_id"),
+        "occurred_at": F("message__occurred_at"),
+    }
+    existing = action_rows(cited_participant_evidence().filter(
+        suggestion__event__space_id=job.space_id,
+        suggestion__event__event_key__in=keys,
+    )).filter(action_status="open")
+    drafts = EventParticipantEvidence.objects.filter(
+        suggestion__analysis_job=job, suggestion__event_key__in=keys,
+        suggestion__status=EventSuggestion.Status.PENDING,
+        message__orphaned_at__isnull=True,
+    )
+    for item in (
+        *existing.order_by("pk").values(*columns, **projection),
+        *drafts.order_by("pk").values(*columns, **projection),
+    ):
         key = (
             item["suggestion__event__event_key"]
             or item["suggestion__event_key"]
@@ -101,9 +100,15 @@ def add_action_context(job, candidates):
     by_event = {}
     for candidate in candidates:
         key = candidate["event_key"]
-        actions = list(_open_actions(records[key]).values())[
-            :MAX_ACTION_CONTEXT
-        ]
+        reply_ids = {reply.pk for reply in (replies or {}).values()}
+        senders = {message.sender_key for message in messages}
+        actions = sorted(
+            _open_actions(records[key]).values(),
+            key=lambda row: (
+                row["message_id"] not in reply_ids,
+                row["sender_key"] not in senders,
+            ),
+        )[:MAX_ACTION_CONTEXT]
         if actions:
             candidate["open_actions"] = [
                 {
@@ -184,27 +189,14 @@ def _grounded_person(source, sender_key, name, link, quote, named_sender):
     )
 
 
-def _confirmed_self_completion(source, previous, quote, texts):
+def _confirmed_self_completion(previous, quote, texts, reply_id):
     """Recover explicit completion of the quoted action, not an ACK."""
-    if (
-        not previous or not source.sender_key or not source.reply_to_id
-        or source.reply_to_id != previous.get("message_id")
-        or source.sender_key != previous["sender_key"]
-        or not _EXPLICIT_COMPLETION.search(quote)
-        or _UNCERTAIN_COMPLETION.search(quote)
-    ):
-        return False
-    # A fragment could omit a negation just outside the quote. Check
-    # its clause without treating a later person's pending work as a denial.
-    for text in texts:
-        before, found, after = " ".join(text.split()).partition(quote)
-        if not found:
-            continue
-        left = re.split(r"[。！？!?；;，,]", before)[-1]
-        right = re.split(r"[。！？!?；;，,]", after)[0]
-        if not _UNCERTAIN_COMPLETION.search(left + quote + right):
-            return True
-    return False
+    return bool(
+        previous and reply_id and reply_id == previous.get("message_id")
+        and evidence_clause(
+            texts, "complete", quote, action=previous.get("action", ""),
+        )
+    )
 
 
 def resolve_participant_evidence(
@@ -216,6 +208,7 @@ def resolve_participant_evidence(
     actions,
     *,
     recover_handoffs=False,
+    replies=None,
 ):
     """Resolve model references against cited text in this chunk."""
     if not isinstance(updates, list):
@@ -252,12 +245,14 @@ def resolve_participant_evidence(
                 normalized_quote in " ".join(text.split())
                 for text in text_parts
             )
-            or state not in ("open", "done", "related")
+            or state not in ("open", "done", "cancelled", "related")
         ):
             continue
         ref = update.get("ref")
         link = update.get("link")
         previous = actions.get(ref) if isinstance(ref, str) and ref else None
+        reply = (replies or {}).get(source.pk)
+        reply_id = reply.pk if reply else source.reply_to_id
         is_acknowledgment = all(
             text.strip(" .!。！").casefold() in ACKNOWLEDGMENTS
             for text in text_parts
@@ -266,7 +261,7 @@ def resolve_participant_evidence(
             update["seq"] in confirmations and state == "done"
             and link == "speaker"
             and _confirmed_self_completion(
-                source, previous, normalized_quote, text_parts,
+                previous, normalized_quote, text_parts, reply_id,
             )
         )
         if is_acknowledgment or (
@@ -277,14 +272,37 @@ def resolve_participant_evidence(
             state = "related"
         if state == "open" and link == "speaker":
             state = "related"
-        if ref and (state != "done" or previous is None):
+        if ref and (state not in ("done", "cancelled") or previous is None):
+            continue
+        if state in ("done", "cancelled") and not previous:
             continue
         if previous is not None:
+            from chat_analysis.event_resolution import valid_assignee
+
+            kind = "cancel" if state == "cancelled" else "complete"
+            action = previous.get("action", "")
+            clause = evidence_clause(
+                text_parts, kind, normalized_quote, action=action,
+            )
+            required = required_action_kinds(action)
+            exact = bool(reply_id and reply_id == previous.get("message_id"))
             if (
-                previous["conversation_id"] != source.conversation_id
+                link != "speaker" or not clause
+                or (reply_id and not exact)
+                or not scope_matches(clause, action, exact=exact, kind=kind)
+                or (
+                    state == "done" and len(required) > 1
+                    and not required <= completed_action_kinds(
+                        clause, action=action,
+                    )
+                )
+                or (state == "done" and not valid_assignee(
+                    source, previous["conversation_id"],
+                    previous["sender_key"],
+                ))
                 or not source.occurred_at
                 or not previous["occurred_at"]
-                or source.occurred_at < previous["occurred_at"]
+                or source.occurred_at <= previous["occurred_at"]
             ):
                 continue
             person = previous["sender_key"]
@@ -308,7 +326,7 @@ def resolve_participant_evidence(
                 name = source.reply_to.sender_name
             else:
                 continue
-        if not _grounded_person(
+        if previous is None and not _grounded_person(
             source,
             person,
             name,
@@ -318,14 +336,36 @@ def resolve_participant_evidence(
         ):
             continue
         action = update.get("action")
+        kind = (
+            EventParticipantEvidence.Kind.FOLLOW_UP
+            if state == "open" and update.get("kind") == "follow_up"
+            else EventParticipantEvidence.Kind.ACTION
+        )
         if state == "open":
             if not isinstance(action, str) or not action.strip():
                 continue
             action = action.strip()[:160]
+            # A status echo is not a new assignment. Keep the original
+            # reference so the participant can still clear it with one
+            # completion or correction.
+            continuation = (
+                _CONTINUING_ACTION.search(normalized_quote)
+                and not _NEW_ASSIGNMENT.search(normalized_quote)
+            )
             if any(
                 item["sender_key"] == person
                 and item["conversation_id"] == source.conversation_id
+                and item.get("kind", EventParticipantEvidence.Kind.ACTION)
+                == kind
                 and item["action"].casefold() == action.casefold()
+                and (
+                    item["message_id"] == source.pk
+                    or (
+                        continuation and not has_conflicting_scope(
+                            normalized_quote, item["action"],
+                        )
+                    )
+                )
                 for item in actions.values()
             ):
                 continue
@@ -336,16 +376,15 @@ def resolve_participant_evidence(
         results.append(
             {
                 "state": state,
-                "kind": (
-                    EventParticipantEvidence.Kind.FOLLOW_UP
-                    if state == "open" and update.get("kind") == "follow_up"
-                    else EventParticipantEvidence.Kind.ACTION
-                ),
+                "kind": kind,
                 "reference": ref or "",
                 "sender_key": person,
                 "sender_name": name,
                 "action": action if state == "open" else "",
                 "message_id": source.pk,
+                **({"quote": normalized_quote} if ref and state in (
+                    "done", "cancelled",
+                ) else {}),
             }
         )
     if recover_handoffs and len(results) < MAX_UPDATES:
@@ -427,6 +466,11 @@ def cited_participant_evidence():
         suggestion__space_id=F("suggestion__event__space_id"),
         message__conversation__space_id=F("suggestion__event__space_id"),
         message__orphaned_at__isnull=True,
+    ).annotate(
+        sender_conversation_id=Coalesce(
+            "assignment_conversation_id", "message__conversation_id",
+            output_field=BigIntegerField(),
+        ),
     )
 
 
@@ -453,6 +497,10 @@ def event_relevance(events, user_id):
         for items in evidence.values()
         for conversation_id, _ in items.values()
     }
+    conversation_ids.update(cited_participant_evidence().filter(
+        suggestion__event_id__in=event_ids,
+        assignment_conversation_id__isnull=False,
+    ).values_list("assignment_conversation_id", flat=True))
     identities = set(
         ConversationIdentity.objects.filter(
             user_id=user_id,
@@ -488,6 +536,7 @@ def event_relevance(events, user_id):
         .values(
             "suggestion__event_id",
             "message_id",
+            "sender_conversation_id",
             "sender_key",
             "state",
             "reference",
@@ -496,7 +545,9 @@ def event_relevance(events, user_id):
     for item in rows:
         event_id = item["suggestion__event_id"]
         message = evidence[event_id].get(item["message_id"])
-        if message and (message[0], item["sender_key"]) in identities:
+        if message and (
+            item["sender_conversation_id"], item["sender_key"]
+        ) in identities:
             updates[event_id].append(item)
 
     result = {}
@@ -507,7 +558,7 @@ def event_relevance(events, user_id):
             item["message_id"]
             for item in items
             if item["state"] == "open"
-            or (item["state"] == "done" and item["reference"])
+            or (item["state"] in ("done", "cancelled") and item["reference"])
         ]
         if responsibility_ids:
             ids = list(dict.fromkeys(responsibility_ids))

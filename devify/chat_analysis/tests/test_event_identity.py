@@ -50,6 +50,7 @@ def add_message(conversation, index, text, occurred_at):
         ingest_seq=index,
         occurred_at=occurred_at,
         sender_name="Alice",
+        sender_key="alice",
     )
     MessagePart.objects.create(
         message=message,
@@ -107,7 +108,8 @@ def test_execution_attaches_message_level_evidence_and_window(settings):
     start = timezone.now() - timedelta(days=3)
     add_message(conversation, 1, "open incident 100", start)
     add_message(
-        conversation, 2, "incident 100 resolved", start + timedelta(days=2)
+        conversation, 2, "Prepare the incident 100 postmortem.",
+        start + timedelta(days=2),
     )
     job = make_job(space, owner, conversation, end_seq=2)
 
@@ -122,11 +124,11 @@ def test_execution_attaches_message_level_evidence_and_window(settings):
             "tags": ["INC100", "HyperBDR"],
         },
         {
-            "event_key": "inc100-resolution",
+            "event_key": "inc100-postmortem",
             "entity": "INC100",
-            "title": "INC100 resolution",
-            "summary": "Incident 100 was resolved.",
-            "status": "done",
+            "title": "INC100 postmortem",
+            "summary": "Prepare the postmortem for incident 100.",
+            "status": "open",
             "source_seqs": [2],
             "tags": ["INC100"],
         },
@@ -138,7 +140,7 @@ def test_execution_attaches_message_level_evidence_and_window(settings):
         execution.execute_analysis_job(job.pk, worker_id="identity-worker")
 
     opened = Event.objects.get(space=space, event_key="inc100-opening")
-    resolved = Event.objects.get(space=space, event_key="inc100-resolution")
+    resolved = Event.objects.get(space=space, event_key="inc100-postmortem")
     assert opened.opened_at == start
     assert opened.last_activity_at == start
     assert opened.status == Event.Status.IN_PROGRESS

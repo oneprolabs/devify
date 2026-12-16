@@ -161,6 +161,11 @@ def create_report_snapshot(
         ("notes", "Notes"),
         ("done", "Completed events"),
     ]
+    if any(
+        (event.status_resolution or {}).get("kind") == "cancel"
+        for event in events
+    ):
+        sections.append(("cancelled", "Cancelled events"))
     section_map = {
         key: ReportSection.objects.create(
             report=report,
@@ -184,6 +189,8 @@ def create_report_snapshot(
         section_key = (
             "done" if event.status == Event.Status.DONE else "ongoing"
         )
+        if (event.status_resolution or {}).get("kind") == "cancel":
+            section_key = "cancelled"
         item = ReportItem.objects.create(
             section=section_map[section_key],
             position=section_map[section_key].items.count(),
@@ -200,7 +207,8 @@ def create_report_snapshot(
         )
         body_lines.extend(
             [
-                f"## {event.title}",
+                f"## {event.title}"
+                + (" (cancelled)" if section_key == "cancelled" else ""),
                 event.content,
                 "",
             ]

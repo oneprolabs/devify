@@ -27,8 +27,8 @@ RELEVANCE_LABELS = ("my_todo", "related", "other")
 TODO_STATUSES = ("unfinished", "done", "unknown")
 
 
-def _viewer_identity(user_id, sender_field):
-    conversation = OuterRef("message__conversation_id")
+def _viewer_identity(user_id, sender_field, conversation_field):
+    conversation = OuterRef(conversation_field)
     sender = OuterRef(sender_field)
     identities = ConversationIdentity.objects.filter(
         user_id=user_id, conversation_id=conversation,
@@ -53,10 +53,14 @@ def with_viewer_relevance(events, user_id):
         suggestion__event_id=OuterRef("pk"),
     )
     responsibilities = updates.filter(
-        Q(state="open") | (Q(state="done") & ~Q(reference="")),
+        Q(state="open") | (
+            Q(state__in=("done", "cancelled")) & ~Q(reference="")
+        ),
     )
     participation = visible_event_evidence().filter(
-        _viewer_identity(user_id, "message__sender_key"),
+        _viewer_identity(
+            user_id, "message__sender_key", "message__conversation_id",
+        ),
         event_id=OuterRef("pk"),
     )
     return events.annotate(
@@ -73,7 +77,7 @@ def with_viewer_relevance(events, user_id):
 
 def viewer_evidence(user_id):
     return cited_participant_evidence().filter(
-        _viewer_identity(user_id, "sender_key"),
+        _viewer_identity(user_id, "sender_key", "sender_conversation_id"),
     )
 
 
@@ -85,7 +89,7 @@ def _same_participant(rows):
     return rows.filter(
         Exact(Collate("sender_key", KEY_COLLATION), OuterRef("sender_key")),
         suggestion__event_id=OuterRef("suggestion__event_id"),
-        message__conversation_id=OuterRef("message__conversation_id"),
+        sender_conversation_id=OuterRef("sender_conversation_id"),
     )
 
 
@@ -112,7 +116,7 @@ def action_rows(evidence, *, viewer_id=None):
     """One row per cited assignment, with its effective action state."""
     reference = _matching_action_reference()
     completed = _same_participant(
-        cited_participant_evidence().filter(state="done"),
+        cited_participant_evidence().filter(state__in=("done", "cancelled")),
     ).filter(reference)
     automatic = Case(
         When(Exists(completed), then=Value("done")),
@@ -147,7 +151,8 @@ def with_viewer_todo_status(events, user_id):
     incomplete = rows.filter(
         (Q(state="open") & (Q(reference="") | Q(action="")))
         | (
-            Q(state="done") & ~Q(reference="") & ~Exists(assignments)
+            Q(state__in=("done", "cancelled"))
+            & ~Q(reference="") & ~Exists(assignments)
         )
     )
     return events.annotate(

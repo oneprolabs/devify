@@ -296,14 +296,14 @@ def create_event(
 ):
     ensure_can_contribute(actor, space)
     now = timezone.now()
-    event, _ = Event.objects.get_or_create(
+    event, created = Event.objects.get_or_create(
         space=space,
         event_key=canonical_event_key(event_key, title=title),
         defaults={
             "created_by": actor,
             "title": title,
             "content": content,
-            "status": status,
+            "status": None,
             # Manual events have no evidence window yet. Giving them the
             # creation time keeps them visible in the event list and inside
             # report periods instead of being filtered out by a NULL time.
@@ -312,6 +312,10 @@ def create_event(
             "entity_key": canonical_entity_key(entity_key),
         },
     )
+    if created and status is not None:
+        from chat_analysis.event_resolution import set_manual_status
+
+        set_manual_status(event, status, actor)
     return event
 
 
@@ -492,6 +496,14 @@ def merge_events(*, actor, source, target):
     _move_event_action_overrides(source, target)
     _move_event_citations(source, target)
     changed = []
+    source_decision = source.status_resolution or {}
+    target_decision = target.status_resolution or {}
+    if source_decision.get("source") == "manual" and (
+        source_decision["at"] > target_decision.get("at", "")
+    ):
+        target.status = source.status
+        target.status_resolution = source_decision
+        changed.extend(("status", "status_resolution"))
     if source.opened_at and (
         not target.opened_at or source.opened_at < target.opened_at
     ):

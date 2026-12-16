@@ -125,6 +125,7 @@ class EventUpdateSerializer(serializers.Serializer):
 
 class EventSerializer(serializers.ModelSerializer):
     tags = serializers.SerializerMethodField()
+    resolution_kind = serializers.SerializerMethodField()
     viewer_relevance = serializers.SerializerMethodField()
     viewer_evidence_message_ids = serializers.SerializerMethodField()
     viewer_todo_status = serializers.SerializerMethodField()
@@ -134,6 +135,9 @@ class EventSerializer(serializers.ModelSerializer):
         return self.context.get("event_relevance", {}).get(
             obj.pk, ("other", []),
         )[0]
+
+    def get_resolution_kind(self, obj):
+        return (obj.status_resolution or {}).get("kind")
 
     def get_viewer_evidence_message_ids(self, obj):
         return self.context.get("event_relevance", {}).get(
@@ -170,6 +174,7 @@ class EventSerializer(serializers.ModelSerializer):
             "title",
             "content",
             "status",
+            "resolution_kind",
             "opened_at",
             "last_activity_at",
             "created_at",

@@ -1385,7 +1385,8 @@ def _extract_events(job, messages, payload, language):
                 event.get("participant_updates"), messages, cited, roles,
                 _message_texts, action_refs,
                 recover_handoffs=(
-                    not personal and event.get("status") in ("open", "in_progress")
+                    not personal
+                    and event.get("status") in ("open", "in_progress")
                 ),
             )
         if personal:

@@ -4,7 +4,9 @@ import re
 from collections import defaultdict
 from hashlib import sha256
 
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
+from django.db.models.functions import Collate
+from django.db.models.lookups import Exact
 
 from chat_analysis.models import (
     EventEvidence,
@@ -22,7 +24,20 @@ from chat_ingestion.models import UploadBatch
 MAX_UPDATES = 12
 MAX_ACTION_CONTEXT = 12
 MAX_VIEWER_EVIDENCE = 20
+KEY_COLLATION = "utf8mb4_nopad_bin"
 ACKNOWLEDGMENTS = frozenset({"1", "收到", "好的", "ok", "嗯", "知道了"})
+_EXPLICIT_COMPLETION = re.compile(
+    r"已(?:经)?(?:全部|顺利)?"
+    r"(?:完成|提交|发送|发出|发给|部署|验收|确认无误|核对完|复核完|交付|解决)"
+    r"|\bI(?:\s+have|['’]ve)?\s+"
+    r"(?:completed|finished|sent|submitted|deployed|verified|delivered)\b",
+    re.IGNORECASE,
+)
+_UNCERTAIN_COMPLETION = re.compile(
+    r"没有|并未|尚未|还没|并非|未能|将会|计划|准备|预计|如果|是否|[？?]"
+    r"|\b(?:not|never|will|would|if|once)\b",
+    re.IGNORECASE,
+)
 # A request to another participant can end with the sender's own handoff.
 _HANDOFF = re.compile(
     r"^@\S{1,80}\s+[^。！？?!\n]*?(?:帮我|麻烦|请)[^。！？?!\n]+?"
@@ -72,6 +87,7 @@ def add_action_context(job, candidates):
             "state",
             "sender_key",
             "sender_name",
+            "message_id",
             conversation_id=F("message__conversation_id"),
             occurred_at=F("message__occurred_at"),
         )
@@ -168,6 +184,29 @@ def _grounded_person(source, sender_key, name, link, quote, named_sender):
     )
 
 
+def _confirmed_self_completion(source, previous, quote, texts):
+    """Recover explicit completion of the quoted action, not an ACK."""
+    if (
+        not previous or not source.sender_key or not source.reply_to_id
+        or source.reply_to_id != previous.get("message_id")
+        or source.sender_key != previous["sender_key"]
+        or not _EXPLICIT_COMPLETION.search(quote)
+        or _UNCERTAIN_COMPLETION.search(quote)
+    ):
+        return False
+    # A fragment could omit a negation just outside the quote. Check
+    # its clause without treating a later person's pending work as a denial.
+    for text in texts:
+        before, found, after = " ".join(text.split()).partition(quote)
+        if not found:
+            continue
+        left = re.split(r"[。！？!?；;，,]", before)[-1]
+        right = re.split(r"[。！？!?；;，,]", after)[0]
+        if not _UNCERTAIN_COMPLETION.search(left + quote + right):
+            return True
+    return False
+
+
 def resolve_participant_evidence(
     updates,
     messages,
@@ -218,16 +257,26 @@ def resolve_participant_evidence(
             continue
         ref = update.get("ref")
         link = update.get("link")
-        if update["seq"] in confirmations or all(
+        previous = actions.get(ref) if isinstance(ref, str) and ref else None
+        is_acknowledgment = all(
             text.strip(" .!。！").casefold() in ACKNOWLEDGMENTS
             for text in text_parts
+        )
+        verified_completion = (
+            update["seq"] in confirmations and state == "done"
+            and link == "speaker"
+            and _confirmed_self_completion(
+                source, previous, normalized_quote, text_parts,
+            )
+        )
+        if is_acknowledgment or (
+            update["seq"] in confirmations and not verified_completion
         ):
             if ref:
                 continue
             state = "related"
         if state == "open" and link == "speaker":
             state = "related"
-        previous = actions.get(ref) if isinstance(ref, str) and ref else None
         if ref and (state != "done" or previous is None):
             continue
         if previous is not None:
@@ -287,6 +336,11 @@ def resolve_participant_evidence(
         results.append(
             {
                 "state": state,
+                "kind": (
+                    EventParticipantEvidence.Kind.FOLLOW_UP
+                    if state == "open" and update.get("kind") == "follow_up"
+                    else EventParticipantEvidence.Kind.ACTION
+                ),
                 "reference": ref or "",
                 "sender_key": person,
                 "sender_name": name,
@@ -343,14 +397,37 @@ def _missing_handoffs(cited, confirmations, texts, updates):
 def legacy_identity_origins(user_id):
     """Find the viewer's outgoing identities from verified old imports."""
     return MessageOrigin.objects.filter(
+        Exact(
+            Collate("upload_item__batch__source_account_id", KEY_COLLATION),
+            F("message__sender_key"),
+        ),
         message__direction=Message.Direction.OUTGOING,
         message__orphaned_at__isnull=True,
         upload_item__batch__uploaded_by_id=user_id,
         upload_item__batch__space_id=F("message__conversation__space_id"),
         upload_item__batch__status=UploadBatch.Status.COMPLETED,
         upload_item__batch__source_type=F("message__conversation__platform"),
-        upload_item__batch__source_account_id=F("message__sender_key"),
     ).exclude(message__sender_key="")
+
+
+def visible_event_evidence():
+    return EventEvidence.objects.filter(
+        message__orphaned_at__isnull=True,
+        message__conversation__space_id=F("event__space_id"),
+    )
+
+
+def cited_participant_evidence():
+    return EventParticipantEvidence.objects.filter(
+        Exists(EventEvidence.objects.filter(
+            event_id=OuterRef("suggestion__event_id"),
+            message_id=OuterRef("message_id"),
+        )),
+        suggestion__status=EventSuggestion.Status.ACCEPTED,
+        suggestion__space_id=F("suggestion__event__space_id"),
+        message__conversation__space_id=F("suggestion__event__space_id"),
+        message__orphaned_at__isnull=True,
+    )
 
 
 def event_relevance(events, user_id):
@@ -358,10 +435,7 @@ def event_relevance(events, user_id):
     event_ids = [event.pk for event in events]
     evidence = defaultdict(dict)
     for event_id, message_id, conversation_id, sender_key in (
-        EventEvidence.objects.filter(
-            event_id__in=event_ids,
-            message__orphaned_at__isnull=True,
-        )
+        visible_event_evidence().filter(event_id__in=event_ids)
         .values_list(
             "event_id",
             "message_id",
@@ -406,11 +480,9 @@ def event_relevance(events, user_id):
 
     updates = defaultdict(list)
     rows = (
-        EventParticipantEvidence.objects.filter(
+        cited_participant_evidence().filter(
             suggestion__event_id__in=event_ids,
-            suggestion__status=EventSuggestion.Status.ACCEPTED,
             sender_key__in={key for _, key in identities},
-            message__orphaned_at__isnull=True,
         )
         .order_by("id")
         .values(

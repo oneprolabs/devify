@@ -11,7 +11,10 @@ from chat_analysis.api_serializers import (
     ReportSerializer,
 )
 from chat_analysis.models import Report
-from chat_analysis.report_services import create_report_snapshot
+from chat_analysis.report_services import (
+    create_report_snapshot,
+    report_viewer_todos,
+)
 from chat_analysis.report_tasks import dispatch_report_generation
 from chat_analysis.services import (
     ChatAnalysisConflict,
@@ -138,6 +141,7 @@ class ReportDetailAPIView(APIView):
         if space is None:
             return Response({"detail": "Report not found."}, status=404)
         data = ReportSerializer(report).data
+        data["viewer_todos"] = report_viewer_todos(report, request.user.pk)
         data["sections"] = ReportSectionSerializer(
             report.sections.prefetch_related("items__sources"), many=True
         ).data

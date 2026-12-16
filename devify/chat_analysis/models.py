@@ -799,6 +799,10 @@ class EventSuggestion(models.Model):
 class EventParticipantEvidence(models.Model):
     """One cited participant action or involvement in an event suggestion."""
 
+    class Kind(models.TextChoices):
+        ACTION = "action", "Action"
+        FOLLOW_UP = "follow_up", "Follow-up"
+
     suggestion = models.ForeignKey(EventSuggestion, on_delete=models.CASCADE)
     message = models.ForeignKey(Message, on_delete=models.CASCADE)
     sender_key = models.CharField(max_length=255)
@@ -806,6 +810,33 @@ class EventParticipantEvidence(models.Model):
     state = models.CharField(max_length=10)
     action = models.CharField(max_length=160, blank=True)
     reference = models.CharField(max_length=64, blank=True)
+    kind = models.CharField(
+        max_length=10, choices=Kind.choices, db_default=Kind.ACTION,
+    )
+
+
+class EventActionOverride(models.Model):
+    """A viewer's correction to one cited assignment, not to the event."""
+
+    class State(models.TextChoices):
+        OPEN = "open", "Open"
+        DONE = "done", "Done"
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+    )
+    reference = models.CharField(max_length=64)
+    state = models.CharField(max_length=10, choices=State.choices)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("event", "user", "reference"),
+                name="unique_chat_event_action_override",
+            ),
+        ]
 
 
 class TopicSubscription(models.Model):

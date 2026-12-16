@@ -77,6 +77,41 @@ describe('ReportWorkspace', () => {
     expect(wrapper.text()).toContain('只有正文')
   })
 
+  it('shows current personal work separately from the shared report', async () => {
+    const wrapper = render({
+      selected: {
+        ...selected,
+        viewer_todos: [
+          {
+            id: 12,
+            title: '交付',
+            status: 'in_progress',
+            viewer_todo_status: 'done',
+            viewer_actions: []
+          },
+          {
+            id: 13,
+            title: '评估',
+            status: 'in_progress',
+            viewer_todo_status: 'unfinished',
+            viewer_actions: [
+              { reference: 'follow-up', action: '催评估', kind: 'follow_up' }
+            ]
+          }
+        ]
+      }
+    })
+    const personal = wrapper.get('[aria-label="我的待办"]')
+    expect(personal.text()).toContain('交付 · 已完成')
+    expect(personal.text()).toContain('跟进：催评估')
+    expect(wrapper.get('.report-body').text()).toBe('本周交付正常。')
+    await personal.findAll('button')[1].trigger('click')
+    expect(wrapper.emitted('open-citation')[0][0]).toMatchObject({
+      kind: 'event',
+      id: 13
+    })
+  })
+
   it('offers creation only when permitted', async () => {
     const wrapper = render({ canCreate: true })
     const buttons = wrapper.findAll('.ws-det-actions button')

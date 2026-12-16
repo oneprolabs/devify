@@ -86,10 +86,12 @@ def read_event(user, event):
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
+@pytest.mark.parametrize("quoted_completion", [False, True])
 def test_viewer_labels_follow_individual_evidence_and_completion(
     settings,
     monkeypatch,
     scheduled,
+    quoted_completion,
 ):
     settings.CHAT_ANALYSIS_LLM_ENABLED = True
     settings.CHAT_ANALYSIS_AUTO_CREATE_EVENTS = True
@@ -177,12 +179,19 @@ def test_viewer_labels_follow_individual_evidence_and_completion(
     finished = named_message(
         chat, 5, "I sent the quote. Bob still needs to confirm.", "Alice",
     )
+    if quoted_completion:
+        finished.reply_to = assigned
+        finished.save(update_fields=("reply_to",))
     payload = analyze(
         "completion",
         [finished],
         [
             event_payload(
                 source_seqs=[5],
+                sources=[{
+                    "seq": 5,
+                    "role": "confirmation" if quoted_completion else "matter",
+                }],
                 action="attach",
                 event_key=event.event_key,
                 updates=[
@@ -210,13 +219,29 @@ def test_viewer_labels_follow_individual_evidence_and_completion(
     assert data["viewer_relevance"] == "my_todo"
     assert finished.pk in data["viewer_evidence_message_ids"]
     assert read_event(bob, event)["viewer_relevance"] == "my_todo"
+    client = APIClient()
+    path = f"/api/v1/spaces/{space.pk}/events"
+    client.force_authenticate(user=alice)
+    response = client.get(path, {
+        "viewer_relevance": "my_todo", "status": "unfinished",
+    })
+    assert response.status_code == 200
+    assert response.data["data"]["pagination"]["total"] == 0
+    response = client.get(path, {
+        "viewer_relevance": "my_todo", "status": "done",
+    })
+    assert response.status_code == 200
+    assert [
+        (row["id"], row["status"], row["viewer_todo_status"])
+        for row in response.data["data"]["list"]
+    ] == [(event.pk, "in_progress", "done")]
+    assert data["viewer_actions"] == []
+    remaining = read_event(bob, event)["viewer_actions"]
+    assert [item["action"] for item in remaining] == ["confirm pricing"]
     assert EventParticipantEvidence.objects.filter(
         suggestion__event=event, sender_key="bob", state="open",
     ).count() == 1
 
-    client = APIClient()
-    client.force_authenticate(user=alice)
-    path = f"/api/v1/spaces/{space.pk}/events"
     response = client.get(path)
     assert response.status_code == 200
     assert response.data["data"]["list"][0]["viewer_relevance"] == "my_todo"
@@ -282,6 +307,7 @@ def test_viewer_labels_follow_individual_evidence_and_completion(
         client.force_authenticate(user=user)
         response = client.get(path, {
             "status": "done", "viewer_relevance": label,
+            "viewer_todo_status": "all",
         })
         assert response.status_code == 200
         data = response.data["data"]
@@ -299,6 +325,7 @@ def test_viewer_labels_follow_individual_evidence_and_completion(
     client.force_authenticate(user=alice)
     response = client.get(path, {
         "status": "unfinished", "viewer_relevance": "my_todo",
+        "viewer_todo_status": "all",
     })
     assert response.status_code == 200
     assert [row["id"] for row in response.data["data"]["list"]] == [event.pk]
@@ -310,6 +337,46 @@ def test_viewer_labels_follow_individual_evidence_and_completion(
     assert (
         duplicate.pk in read_event(alice, event)["viewer_evidence_message_ids"]
     )
+    client.force_authenticate(user=owner)
+    response = client.patch(detail_path, {"status": "done"}, format="json")
+    assert response.status_code == 200
+    assigned_to_bob = EventParticipantEvidence.objects.get(
+        suggestion__event=event, sender_key="bob", state="open",
+    )
+    completion_text = (
+        "我负责的报价复核已经全部完成并确认无误。"
+        if quoted_completion else "I confirmed pricing."
+    )
+    feedback = named_message(chat, 7, completion_text, "Bob")
+    if quoted_completion:
+        feedback.reply_to = assigned
+        feedback.save(update_fields=("reply_to",))
+    payload = analyze(
+        "after-shared-close",
+        [feedback],
+        [event_payload(
+            source_seqs=[7], action="attach", event_key=event.event_key,
+            sources=[{
+                "seq": 7,
+                "role": "confirmation" if quoted_completion else "matter",
+            }],
+            updates=[update(
+                7, completion_text, "done",
+                link="speaker", ref=assigned_to_bob.reference,
+            )],
+        )],
+    )
+    candidates = [
+        item for item in payload["open_events_same_conversation"]
+        if item["event_key"] == event.event_key
+    ]
+    assert len(candidates) == 1
+    assert bool(candidates[0].get("personal_completion_only")) == (
+        not quoted_completion
+    )
+    data = read_event(bob, event)
+    assert data["status"] == "done"
+    assert data["viewer_todo_status"] == "done"
 
 
 def test_ambiguous_people_and_acknowledgments_do_not_create_todos(
@@ -438,6 +505,16 @@ def test_legacy_open_event_keeps_status_without_inventing_an_assignee():
     assert response.data["data"]["pagination"]["total"] == 1
     assert response.data["data"]["list"][0]["id"] == event.pk
 
+    UploadBatch.objects.filter(pk=batch.pk).update(
+        source_account_id=message.sender_key.upper(),
+    )
+    assert read_event(owner, event)["viewer_relevance"] == "other"
+    assert client.get(path, {"viewer_relevance": "related"}).data[
+        "data"
+    ]["pagination"]["total"] == 0
+    UploadBatch.objects.filter(pk=batch.pk).update(
+        source_account_id=message.sender_key,
+    )
     ConversationIdentity.objects.create(
         conversation=chat, user=owner, sender_key=message.sender_key.upper(),
     )

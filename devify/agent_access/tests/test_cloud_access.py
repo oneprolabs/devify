@@ -481,7 +481,7 @@ def test_cloud_queries_filter_before_paging_and_details_are_space_bound(
     )
     for key, status, at, assigned in (
         ("other", "open", now + timedelta(seconds=1), False),
-        ("done", "done", now, True),
+        ("done", "in_progress", now, True),
         ("wanted", "open", now, True),
         ("old", "open", now - timedelta(days=1), True),
     ):
@@ -513,7 +513,13 @@ def test_cloud_queries_filter_before_paging_and_details_are_space_bound(
                 sender_key="me",
                 state="open",
                 reference="task",
+                action="Send release notes",
             )
+            if key == "done":
+                EventParticipantEvidence.objects.create(
+                    suggestion=suggestion, message=msg, sender_key="me",
+                    state="done", reference="task",
+                )
     rows = call(
         client,
         token,
@@ -527,6 +533,17 @@ def test_cloud_queries_filter_before_paging_and_details_are_space_bound(
         "wanted"
     ]
     assert rows["structuredContent"]["next_page"] is None
+    assert [
+        row["action"]
+        for row in rows["structuredContent"]["items"][0]["viewer_actions"]
+    ] == ["Send release notes"]
+    rows = call(
+        client, token, "list_todos", space_id=str(space.pk), status="done",
+    )["structuredContent"]["items"]
+    assert [
+        (row["title"], row["status"], row["viewer_todo_status"])
+        for row in rows
+    ] == [("done", "in_progress", "done")]
 
     report = Report.objects.create(
         space=hidden,

@@ -136,6 +136,12 @@
               </div>
             </div>
 
+            <ReportPersonalTodos
+              v-if="selected.viewer_todos?.length"
+              :todos="selected.viewer_todos"
+              @open-citation="emit('open-citation', $event)"
+            />
+
             <section
               v-for="section in selected.sections || []"
               :key="section.id"
@@ -186,6 +192,8 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+
+import ReportPersonalTodos from './ReportPersonalTodos.vue'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true },

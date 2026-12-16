@@ -5,6 +5,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 BEIJING = ZoneInfo("Asia/Shanghai")
+EVENT_TICK_NAME = "chat-analysis-run-due-scheduled-analysis"
+RECENT_LANE = "recent"
+HISTORY_LANE = "history"
+RECENT_WINDOW = timedelta(hours=24)
 DEFAULT_SCHEDULE = ",".join(
     f"{hour:02d}:00" for hour in range(24)
 )

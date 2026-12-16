@@ -1,10 +1,13 @@
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from celery.app.task import Task
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django_celery_beat.models import CrontabSchedule, PeriodicTask
 from rest_framework.test import APIClient
 
 from chat_analysis.models import AnalysisJob
@@ -77,6 +80,41 @@ def start_upload(client, space, key, content):
 
 def complete(client, batch):
     return client.post(f"/api/v1/chat/uploads/{batch.pk}/complete")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_completed_batch_does_not_start_analysis_outside_schedule(
+    enabled, django_capture_on_commit_callbacks
+):
+    cron = CrontabSchedule.objects.create(minute="0")
+    PeriodicTask.objects.update_or_create(
+        name="chat-analysis-run-due-scheduled-analysis",
+        defaults={
+            "task": "chat_analysis.tasks.run_due_scheduled_analysis_task",
+            "crontab": cron,
+            "interval": None,
+            "enabled": enabled,
+        },
+    )
+    owner = User.objects.create_user(username="parse-analysis-wake")
+    space = make_team(owner, "parse-analysis-wake")
+    client = auth_client(owner)
+    batch = start_upload(client, space, "wake", build_archive())
+    sent = []
+
+    def deliver(task, args=None, kwargs=None, **options):
+        sent.append(task.name)
+
+    with patch.object(Task, "apply_async", deliver):
+        with django_capture_on_commit_callbacks(execute=True):
+            assert complete(client, batch).status_code == 200
+            batch.refresh_from_db()
+            assert batch.status == UploadBatch.Status.COMPLETED
+            assert sent == []
+        with django_capture_on_commit_callbacks(execute=True):
+            complete(client, batch)
+    assert sent == []
+    assert not AnalysisJob.objects.filter(space=space).exists()
 
 
 def test_batch_refreshes_conversation_counters_once(monkeypatch):

@@ -718,6 +718,7 @@ class EventRelation(models.Model):
 class EventSuggestion(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
+        DEFERRED = "deferred", "Awaiting the original task"
         ACCEPTED = "accepted", "Accepted"
         REJECTED = "rejected", "Rejected"
 

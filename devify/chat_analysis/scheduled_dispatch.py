@@ -1,23 +1,34 @@
 """Build bounded scheduled jobs from fully ingested messages."""
 
 import uuid
-from datetime import UTC
+from datetime import UTC, timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import CharField, Exists, F, OuterRef, Q, Subquery
-from django.db.models.functions import Cast
+from django.db.models import (
+    BigIntegerField, CharField, Exists, F, OuterRef, Q, Subquery, Value,
+)
+from django.db.models.fields.json import KT, KeyTextTransform
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
+from chat_analysis.followups import archived_reply_with_event
 from chat_analysis.models import (
     AnalysisJob,
     AnalysisJobMessage,
+    Event,
+    EventEvidence,
+    EventParticipantEvidence,
+    EventSuggestion,
     NoteEvidence,
     ScheduledAnalysisRun,
 )
 from chat_analysis.schedule_window import (
     DEFAULT_SCHEDULE,
+    HISTORY_LANE,
+    RECENT_LANE,
+    RECENT_WINDOW,
     due_slot,
     slot_boundary,
 )
@@ -41,6 +52,9 @@ from spaces.models import (
 from spaces.services import SpacePermissionService
 
 MAX_MESSAGES_PER_JOB = 1000
+MAX_RECENT_MESSAGES_PER_JOB = 128
+COMPLETION_LOOKBACK = timedelta(days=7)
+COMPLETION_HINT = r"已完成|已经完成|已发出?|已经发|发送成功|completed|already sent"
 LEGACY_OVERSIZE_ERROR = "Message exceeds the model input budget."
 
 
@@ -88,6 +102,141 @@ def ensure_due_run(now, schedule=None):
     return run, created
 
 
+def _lane_jobs(jobs, lane):
+    # MariaDB's JSON comparison quotes string RHS values; compare plain text.
+    jobs = jobs.alias(
+        lane_text=Cast(KT("specification__analysis_lane"), CharField()),
+    )
+    if lane == HISTORY_LANE:
+        # Already-frozen automatic work keeps its messages and checkpoint.
+        return jobs.filter(
+            Q(lane_text=HISTORY_LANE)
+            | Q(
+                specification__analysis_lane__isnull=True,
+                specification__scheduled_message_scope=True,
+            )
+        )
+    return jobs.filter(lane_text=lane)
+
+
+def _unquoted_completion_candidate(prefix):
+    """Prioritize bounded text hints only for a known sender and incident."""
+    parts = readable_text_parts(OuterRef(OuterRef(f"{prefix}pk"))).filter(
+        text__iregex=COMPLETION_HINT,
+        text__icontains=OuterRef("suggestion__event__entity_key"),
+    )
+    return Exists(EventParticipantEvidence.objects.filter(
+        Exists(parts),
+        message__conversation_id=OuterRef(f"{prefix}conversation_id"),
+        sender_key=OuterRef(f"{prefix}sender_key"),
+        state="open",
+        message__orphaned_at__isnull=True,
+        suggestion__status=EventSuggestion.Status.ACCEPTED,
+        suggestion__event__space_id=OuterRef(
+            f"{prefix}conversation__space_id",
+        ),
+        suggestion__event__status__in=(Event.Status.OPEN,
+                                      Event.Status.IN_PROGRESS),
+        suggestion__event__entity_key__regex=r"^inc[0-9]{3,}$",
+        suggestion__event__last_activity_at__lte=OuterRef(
+            f"{prefix}occurred_at",
+        ),
+    ).exclude(sender_key="").exclude(reference=""))
+
+
+def _completion_priority(boundary, prefix=""):
+    """Exact reply anchors and bounded, grounded text hints."""
+    stamp = f"{prefix}occurred_at"
+    anchored = Exists(EventEvidence.objects.filter(
+        message_id=OuterRef(f"{prefix}reply_to_id"),
+        event__space_id=OuterRef(f"{prefix}conversation__space_id"),
+        event__last_activity_at__lte=OuterRef(stamp),
+    ))
+    message_pk = OuterRef(f"{prefix}pk")
+    completion_candidate = Q(**{
+        f"{stamp}__gte": boundary - COMPLETION_LOOKBACK,
+        f"{prefix}reply_to_id__isnull": True,
+    }) & ~Q(**{
+        f"{prefix}relation_kind": Message.RelationKind.REPLY,
+    }) & Q(_unquoted_completion_candidate(prefix))
+    return Q(**{f"{stamp}__lte": boundary}) & (
+        Q(anchored) | Q(archived_reply_with_event(message_pk))
+        | completion_candidate
+    )
+
+
+def recent_messages(boundary, prefix=""):
+    stamp = f"{prefix}occurred_at"
+    return (
+        Q(**{
+            f"{stamp}__gte": boundary - RECENT_WINDOW,
+            f"{stamp}__lte": boundary,
+        }) | _completion_priority(boundary, prefix)
+    )
+
+
+def _for_lane(messages, lane, boundary, prefix=""):
+    if lane is None:
+        return messages
+    recent = recent_messages(boundary, prefix)
+    return (
+        messages.filter(recent)
+        if lane == RECENT_LANE else messages.exclude(recent)
+    )
+
+
+def _admission_users(eligible):
+    last_batch = (
+        AnalysisJob.objects.filter(created_by_id=OuterRef("pk"))
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    return (
+        get_user_model().objects.filter(eligible)
+        .annotate(last_batch=Subquery(last_batch))
+        .order_by(F("last_batch").asc(nulls_first=True), "pk")
+        .values_list("pk", flat=True)[
+            :max(1, settings.CHAT_ANALYSIS_DISPATCH_LIMIT)
+        ]
+    )
+
+
+def _admit_scheduled_round(boundary):
+    """Choose at most one initial job per eligible user at the existing slot."""
+    pending = _pending_origins(boundary)
+    partials = _retryable_partials()
+    active = AnalysisJob.objects.filter(
+        state__in=(AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING)
+    )
+    eligible = Q()
+    lanes = (RECENT_LANE, HISTORY_LANE)
+    for lane in lanes:
+        blocking = _lane_jobs(active, lane).values("created_by_id")
+        lane_origins = _for_lane(pending, lane, boundary, "message__")
+        candidates = (
+            Q(pk__in=lane_origins.values("upload_item__batch__uploaded_by_id"))
+            | Q(pk__in=_lane_jobs(partials, lane).values("created_by_id"))
+        )
+        if lane == RECENT_LANE:
+            candidates |= Q(pk__in=_promotable_history(boundary).values(
+                "job__created_by_id",
+            ))
+        eligible |= candidates & ~Q(pk__in=blocking)
+    jobs = 0
+    for user_id in _admission_users(eligible):
+        for lane in lanes:
+            try:
+                job = schedule_user(
+                    user_id, boundary, lane=lane,
+                )
+            except ChatAnalysisPermissionError:
+                continue
+            if job is not None:
+                jobs += 1
+                break
+    return jobs
+
+
 @transaction.atomic
 def dispatch_due_analysis(now=None, schedule=None):
     """Open an hourly round for users with an eligible uploaded backlog.
@@ -104,39 +253,15 @@ def dispatch_due_analysis(now=None, schedule=None):
         return {"jobs": 0}
     if not created:
         return {"jobs": 0, "slot": run.slot}
-    jobs = 0
-    pending = _pending_origins(run.boundary)
-    busy = AnalysisJob.objects.filter(
-        state__in=(AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING),
-    ).values("created_by_id")
-    limit = max(1, settings.CHAT_ANALYSIS_DISPATCH_LIMIT)
-    last_batch = (
-        AnalysisJob.objects.filter(
-            created_by_id=OuterRef("pk"),
-        )
-        .order_by("-created_at")
-        .values("created_at")[:1]
-    )
-    users = (
-        get_user_model()
-        .objects.filter(
-            Q(pk__in=pending.values("upload_item__batch__uploaded_by_id"))
-            | Q(pk__in=_retryable_partials().values("created_by_id")),
-        )
-        .exclude(pk__in=busy)
-        .annotate(last_batch=Subquery(last_batch))
-        .order_by(F("last_batch").asc(nulls_first=True), "pk")
-        .values_list("pk", flat=True)[:limit]
-    )
-    for user_id in users:
-        try:
-            jobs += int(schedule_user(user_id, run.boundary) is not None)
-        except ChatAnalysisPermissionError:
-            continue
-    return {"jobs": jobs, "slot": run.slot}
+    return {
+        "jobs": _admit_scheduled_round(run.boundary),
+        "slot": run.slot,
+    }
 
 
-def _pending_origins(boundary, user_id=None, *, space_id=None):
+def _pending_origins(
+    boundary, user_id=None, *, space_id=None, unassigned_only=True,
+):
     excluded = (
         SpaceWorkflowConfig.objects.filter(
             space_id=OuterRef("message__conversation__space_id"),
@@ -179,7 +304,6 @@ def _pending_origins(boundary, user_id=None, *, space_id=None):
             upload_item__batch__completed_at__lte=boundary,
             message__created_at__lte=boundary,
             message__orphaned_at__isnull=True,
-            message__scheduled_analysis__isnull=True,
             message__conversation__space__status=Space.Status.ACTIVE,
             upload_item__batch__space_id=F("message__conversation__space_id"),
         )
@@ -193,11 +317,124 @@ def _pending_origins(boundary, user_id=None, *, space_id=None):
         .filter(analyzed=False, readable=True, excluded=False)
         .filter(Q(writable=True) | Q(takeover=True))
     )
+    if unassigned_only:
+        origins = origins.filter(message__scheduled_analysis__isnull=True)
     if user_id is not None:
         origins = origins.filter(upload_item__batch__uploaded_by_id=user_id)
     if space_id is not None:
         origins = origins.filter(message__conversation__space_id=space_id)
     return origins
+
+
+def _promotable_history(boundary):
+    """Unstarted message portions of an idle, scheduled history job."""
+    donors = _lane_jobs(AnalysisJob.objects.filter(
+        state=AnalysisJob.State.QUEUED,
+        lease_owner="",
+        lease_until__isnull=True,
+        analysisexecutionslot__isnull=True,
+        specification__scheduled_message_scope=True,
+    ), HISTORY_LANE)
+    valid_origin = _pending_origins(
+        boundary, unassigned_only=False,
+    ).filter(
+        message_id=OuterRef("message_id"),
+        upload_item__batch__uploaded_by_id=OuterRef("job__created_by_id"),
+    )
+    existing_note = NoteEvidence.objects.filter(
+        message_id=OuterRef("message_id"),
+        note__analysis_job_id=OuterRef("job_id"),
+    )
+    return AnalysisJobMessage.objects.filter(
+        _completion_priority(boundary, "message__"),
+        Exists(valid_origin),
+        ~Exists(existing_note),
+        job__in=donors,
+        completed_at__isnull=True,
+        error="",
+        message__conversation_id=F("job__conversation_id"),
+        message__conversation__space_id=F("job__space_id"),
+        message__ingest_seq__gt=F("job__start_seq"),
+        message__ingest_seq__lte=F("job__end_seq"),
+    ).alias(
+        last_processed=Coalesce(
+            Cast(
+                KeyTextTransform("last_ingest_seq", "job__checkpoint"),
+                BigIntegerField(),
+            ),
+            F("job__start_seq"),
+            output_field=BigIntegerField(),
+        ),
+        partial_seq=Coalesce(
+            Cast(
+                KeyTextTransform("fragment_seq", "job__checkpoint"),
+                BigIntegerField(),
+            ),
+            Value(0, output_field=BigIntegerField()),
+        ),
+    ).filter(
+        message__ingest_seq__gt=F("last_processed"),
+    ).exclude(message__ingest_seq=F("partial_seq"))
+
+
+def _promote_history_feedback(user_id, boundary, *, space_id=None):
+    """Transfer existing reservations while holding the global dispatch lock."""
+    candidates = _promotable_history(boundary).filter(
+        job__created_by_id=user_id,
+    )
+    if space_id is not None:
+        candidates = candidates.filter(job__space_id=space_id)
+    donor_id = candidates.order_by("job__updated_at", "job_id").values_list(
+        "job_id", flat=True,
+    ).first()
+    if donor_id is None:
+        return None
+    donor = AnalysisJob.objects.select_for_update().select_related(
+        "created_by", "conversation", "space",
+    ).get(pk=donor_id)
+    limit = min(
+        MAX_RECENT_MESSAGES_PER_JOB,
+        max(1, settings.CHAT_ANALYSIS_BATCH_MESSAGES),
+    )
+    reservations = list(candidates.filter(job_id=donor_id).select_related(
+        "message",
+    ).order_by("message__ingest_seq")[:limit])
+    if not reservations:
+        return None
+    job = create_analysis_job(
+        actor=donor.created_by,
+        space=donor.space,
+        conversation=donor.conversation,
+        request_key=f"scheduled:{uuid.uuid4()}",
+        start_seq=reservations[0].message.ingest_seq - 1,
+        end_seq=reservations[-1].message.ingest_seq,
+        input_version="scheduled.v1",
+        specification={
+            "scheduled_message_scope": True,
+            "boundary": boundary.isoformat(),
+            "analysis_lane": RECENT_LANE,
+        },
+    )
+    moved = AnalysisJobMessage.objects.filter(
+        pk__in=[row.pk for row in reservations],
+        job=donor,
+        completed_at__isnull=True,
+    ).update(job=job)
+    if moved != len(reservations):
+        raise RuntimeError("Analysis reservations changed during promotion.")
+    job.upload_batches.set(
+        UploadBatch.objects.filter(
+            space=donor.space,
+            uploaded_by_id=user_id,
+            status=UploadBatch.Status.COMPLETED,
+            completed_at__lte=boundary,
+            items__chat_message_origins__created_at__lte=boundary,
+            items__chat_message_origins__message_id__in=[
+                row.message_id for row in reservations
+            ],
+        ).distinct(),
+    )
+    return job
 
 
 def schedule_user(
@@ -207,25 +444,39 @@ def schedule_user(
     space_id=None,
     dispatch=True,
     pending_before=None,
+    lane=None,
 ):
     """Queue a user wakeup; freeze its messages only when execution starts."""
     from chat_analysis.tasks import dispatch_analysis_job
 
     with dispatch_lock():
-        if AnalysisJob.objects.filter(
+        active = AnalysisJob.objects.filter(
             created_by_id=user_id,
             state__in=(AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING),
-        ).exists():
+        )
+        if (active if lane is None else _lane_jobs(active, lane)).exists():
             return None
         partials = _retryable_partials().filter(created_by_id=user_id)
         if space_id is not None:
             partials = partials.filter(space_id=space_id)
+        if lane is not None:
+            partials = _lane_jobs(partials, lane)
         partial = partials.order_by("updated_at").first()
+        input_cutoff = pending_before or boundary
+        if lane == RECENT_LANE:
+            promoted = _promote_history_feedback(
+                user_id, input_cutoff, space_id=space_id,
+            )
+            if promoted is not None:
+                if dispatch:
+                    transaction.on_commit(
+                        lambda: dispatch_analysis_job(promoted),
+                    )
+                return promoted
         origin = (
-            _pending_origins(
-                pending_before or boundary,
-                user_id,
-                space_id=space_id,
+            _for_lane(
+                _pending_origins(input_cutoff, user_id, space_id=space_id),
+                lane, input_cutoff, "message__",
             )
             .select_related(
                 "message__conversation__space",
@@ -242,6 +493,7 @@ def schedule_user(
                 boundary,
                 user_id=user_id,
                 dispatch=dispatch,
+                lane=lane,
             )
         if origin is None:
             return None
@@ -258,6 +510,7 @@ def schedule_user(
                 "scheduled_message_scope": True,
                 "snapshot_pending": True,
                 "boundary": boundary.isoformat(),
+                **({"analysis_lane": lane} if lane else {}),
             },
         )
         if dispatch:
@@ -275,11 +528,13 @@ def freeze_scheduled_input(job, *, input_boundary=None):
         if not locked.specification.get("snapshot_pending"):
             return locked
         boundary = input_boundary or timezone.now()
+        lane = locked.specification.get("analysis_lane")
         origin = (
-            _pending_origins(
-                boundary,
-                job.created_by_id,
-                space_id=locked.space_id,
+            _for_lane(
+                _pending_origins(
+                    boundary, job.created_by_id, space_id=locked.space_id,
+                ),
+                lane, boundary, "message__",
             )
             .order_by("created_at", "pk")
             .first()
@@ -292,6 +547,7 @@ def freeze_scheduled_input(job, *, input_boundary=None):
                     user_id=job.created_by_id,
                     dispatch=False,
                     existing_job=locked,
+                    lane=lane,
                 )
                 or locked
             )
@@ -312,6 +568,7 @@ def schedule_conversation(
     user_id=None,
     dispatch=True,
     existing_job=None,
+    lane=None,
 ):
     """Reserve a finite window at the caller's cutoff."""
     from chat_analysis.tasks import dispatch_analysis_job
@@ -328,16 +585,13 @@ def schedule_conversation(
                     "Analysis input must remain in its original space."
                 )
             ensure_can_contribute(existing_job.created_by, conversation.space)
-        if (
-            existing_job is None
-            and AnalysisJob.objects.filter(
-                conversation=conversation,
-                state__in=(
-                    AnalysisJob.State.QUEUED,
-                    AnalysisJob.State.RUNNING,
-                ),
-            ).exists()
-        ):
+        active = AnalysisJob.objects.filter(
+            conversation=conversation,
+            state__in=(AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING),
+        )
+        if lane is not None:
+            active = _lane_jobs(active.filter(created_by_id=user_id), lane)
+        if existing_job is None and active.exists():
             return None
         partials = _retryable_partials().filter(
             conversation=conversation,
@@ -346,6 +600,8 @@ def schedule_conversation(
             partials = partials.none()
         if user_id is not None:
             partials = partials.filter(created_by_id=user_id)
+        if lane is not None:
+            partials = _lane_jobs(partials, lane)
         retryable = []
         for partial in partials:
             unfinished = (
@@ -427,7 +683,7 @@ def schedule_conversation(
             note__analysis_job__conversation_id=conversation.pk,
             note__analysis_job__state=AnalysisJob.State.READY,
         )
-        messages = list(
+        eligible_messages = (
             Message.objects.filter(
                 conversation=conversation,
                 orphaned_at__isnull=True,
@@ -440,15 +696,15 @@ def schedule_conversation(
                 readable=Exists(readable_text_parts(OuterRef("pk"))),
             )
             .filter(eligible=True, already_analyzed=False, readable=True)
-            .order_by("ingest_seq", "pk")[
-                : min(
-                    MAX_MESSAGES_PER_JOB,
-                    max(
-                        1,
-                        settings.CHAT_ANALYSIS_BATCH_MESSAGES,
-                    ),
-                )
-            ]
+        )
+        lane_limit = (
+            MAX_RECENT_MESSAGES_PER_JOB if lane == RECENT_LANE
+            else MAX_MESSAGES_PER_JOB
+        )
+        limit = min(lane_limit, max(1, settings.CHAT_ANALYSIS_BATCH_MESSAGES))
+        messages = list(
+            _for_lane(eligible_messages, lane, boundary)
+            .order_by("ingest_seq", "pk")[:limit]
         )
         if not messages:
             return None
@@ -468,18 +724,15 @@ def schedule_conversation(
         )
         if batch is None:
             return None
-        if (
-            existing_job is None
-            and user_id is not None
-            and AnalysisJob.objects.filter(
+        if existing_job is None and user_id is not None:
+            active = AnalysisJob.objects.filter(
                 created_by=batch.uploaded_by,
                 state__in=(
-                    AnalysisJob.State.QUEUED,
-                    AnalysisJob.State.RUNNING,
+                    AnalysisJob.State.QUEUED, AnalysisJob.State.RUNNING,
                 ),
-            ).exists()
-        ):
-            return None
+            )
+            if (active if lane is None else _lane_jobs(active, lane)).exists():
+                return None
         job = existing_job or create_analysis_job(
             actor=batch.uploaded_by,
             space=conversation.space,
@@ -491,6 +744,7 @@ def schedule_conversation(
             specification={
                 "scheduled_message_scope": True,
                 "boundary": boundary.isoformat(),
+                **({"analysis_lane": lane} if lane else {}),
             },
         )
         if existing_job is not None:

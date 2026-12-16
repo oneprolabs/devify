@@ -17,8 +17,10 @@ class EventSuggestionListAPIView(APIView):
         space = get_object_or_404(Space, pk=space_id)
         if not SpacePermissionService.can_read(request.user, space):
             return Response({"detail": "Space not found."}, status=404)
-        suggestions = EventSuggestion.objects.filter(space=space).order_by(
-            "-created_at", "-id"
+        suggestions = (
+            EventSuggestion.objects.filter(space=space)
+            .exclude(status=EventSuggestion.Status.DEFERRED)
+            .order_by("-created_at", "-id")
         )
         status_filter = request.query_params.get("status")
         if status_filter:
@@ -33,7 +35,10 @@ class EventSuggestionReviewAPIView(APIView):
 
     def post(self, request, suggestion_id):
         suggestion = get_object_or_404(
-            EventSuggestion.objects.select_related("space"), pk=suggestion_id
+            EventSuggestion.objects.select_related("space").exclude(
+                status=EventSuggestion.Status.DEFERRED,
+            ),
+            pk=suggestion_id,
         )
         if not SpacePermissionService.can_upload(
             request.user, suggestion.space

@@ -357,6 +357,12 @@ def _parse_messages(
         occurred_at = _timestamp(record.get("occurred_at"), where)
         source_order = _integer(record, "source_order", where)
         source_fields = _mapping(record, "source_fields", where)
+        target_source_id = _string(
+            record, "target_source_id", where, max_length=255
+        )
+        relation_kind = _choice(
+            record, "relation_kind", where, Message.RelationKind.choices, "",
+        )
 
         result = ingest_message(
             conversation=conversation,
@@ -387,16 +393,8 @@ def _parse_messages(
             ),
             occurred_at=occurred_at,
             source_order=source_order,
-            target_source_id=_string(
-                record, "target_source_id", where, max_length=255
-            ),
-            relation_kind=_choice(
-                record,
-                "relation_kind",
-                where,
-                Message.RelationKind.choices,
-                "",
-            ),
+            target_source_id=target_source_id,
+            relation_kind=relation_kind,
             source_fields=source_fields,
             normalization_state=_choice(
                 record,
@@ -409,7 +407,19 @@ def _parse_messages(
                 "upload_item": message_item,
                 "locator_key": f"line:{number}",
                 "parser_version": manifest.schema_version,
-                "record_locator": {"file": name, "line": number},
+                "record_locator": {
+                    "file": name,
+                    "line": number,
+                    "analysis_reference": {
+                        "namespace": manifest.source_namespace,
+                        "source_id": source_message_id,
+                        "reply_id": (
+                            target_source_id
+                            if relation_kind == Message.RelationKind.REPLY
+                            else ""
+                        ),
+                    },
+                },
             },
         )
         canonical_key = result.message.message_key
@@ -607,12 +617,15 @@ def _parse_origins(package, manifest, conversations, messages, items):
             raise ArchiveParseError(
                 f"{where}: origin file is not part of the archive."
             )
+        locator = _mapping(record, "record_locator", where)
+        # Reply anchors come from the normalized message record, not extras.
+        locator.pop("analysis_reference", None)
         record_message_origin(
             message=message,
             upload_item=upload_item,
             locator_key=locator_key,
             parser_version=parser_version,
-            record_locator=_mapping(record, "record_locator", where),
+            record_locator=locator,
         )
 
 

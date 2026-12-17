@@ -11,16 +11,18 @@ from django.db.models import (
     CharField,
     Exists,
     F,
+    Func,
     OuterRef,
     Q,
     Subquery,
     Value,
 )
 from django.db.models.fields.json import KT, KeyTextTransform
-from django.db.models.functions import Cast, Coalesce
+from django.db.models.functions import Cast, Coalesce, Concat
 from django.utils import timezone
 
 from chat_analysis.followups import archived_reply_with_event
+from chat_analysis.keys import ENTITY_LEFT, ENTITY_PREFIX, ENTITY_RIGHT
 from chat_analysis.models import (
     AnalysisJob,
     AnalysisJobMessage,
@@ -128,9 +130,23 @@ def _lane_jobs(jobs, lane):
 
 def _unquoted_completion_candidate(prefix):
     """Prioritize bounded text hints only for a known sender and incident."""
-    parts = readable_text_parts(OuterRef(OuterRef(f"{prefix}pk"))).filter(
-        text__iregex=COMPLETION_HINT,
-        text__icontains=OuterRef("suggestion__event__entity_key"),
+    safe_entity = Func(
+        OuterRef("suggestion__event__entity_key"),
+        Value(rf"^{ENTITY_PREFIX}[0-9]{{3,}}$"),
+        function="REGEXP_SUBSTR", output_field=CharField(),
+    )
+    entity = Func(
+        safe_entity,
+        Value(rf"^({ENTITY_PREFIX})([0-9]{{3,}})$"),
+        Value(r"\1[-_[:blank:]]*\2"),
+        function="REGEXP_REPLACE", output_field=CharField(),
+    )
+    parts = (
+        readable_text_parts(OuterRef(OuterRef(f"{prefix}pk")))
+        .filter(text__iregex=COMPLETION_HINT)
+        .filter(text__iregex=Concat(
+            Value(ENTITY_LEFT), entity, Value(ENTITY_RIGHT),
+        ))
     )
     return Exists(EventParticipantEvidence.objects.filter(
         Exists(parts),
@@ -145,10 +161,8 @@ def _unquoted_completion_candidate(prefix):
         suggestion__event__status__in=(
             Event.Status.OPEN, Event.Status.IN_PROGRESS,
         ),
-        suggestion__event__entity_key__regex=r"^inc[0-9]{3,}$",
-        suggestion__event__last_activity_at__lte=OuterRef(
-            f"{prefix}occurred_at",
-        ),
+        suggestion__event__entity_key__regex=rf"^{ENTITY_PREFIX}[0-9]{{3,}}$",
+        message__occurred_at__lt=OuterRef(f"{prefix}occurred_at"),
     ).exclude(sender_key="").exclude(reference=""))
 
 
@@ -161,7 +175,7 @@ def _completion_priority(boundary, prefix=""):
         message__orphaned_at__isnull=True,
         event__status__in=(Event.Status.OPEN, Event.Status.IN_PROGRESS),
         event__space_id=OuterRef(f"{prefix}conversation__space_id"),
-        event__last_activity_at__lte=OuterRef(stamp),
+        message__occurred_at__lt=OuterRef(stamp),
     ))
     message_pk = OuterRef(f"{prefix}pk")
     completion_candidate = Q(**{

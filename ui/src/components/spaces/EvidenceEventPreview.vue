@@ -73,6 +73,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { resolutionLabel } from '@/utils/eventStatus'
 
 const props = defineProps({
   event: { type: Object, required: true },
@@ -82,9 +83,11 @@ const emit = defineEmits(['navigate'])
 
 const statusLabel = computed(
   () =>
-    ({ open: '未完成', in_progress: '进行中', done: '已完成' })[
+    resolutionLabel(props.event) ||
+    { open: '未完成', in_progress: '进行中', done: '已完成' }[
       props.event?.status
-    ] || '状态未设置'
+    ] ||
+    '状态未设置'
 )
 const statusClass = computed(() => {
   if (props.event?.status === 'done') return 'done'

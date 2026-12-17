@@ -176,9 +176,12 @@ def _feedback(case, seq, reply_id, *, namespace="account:a"):
     owner, space, conversation, job, note = case
     sent = timezone.now() - timedelta(days=2)
     message = add_message(conversation, seq, "INC123 is complete", sent)
+    message.sender_key = "alice"
     message.relation_kind = Message.RelationKind.REPLY
     message.target_source_id = reply_id
-    message.save(update_fields=("relation_kind", "target_source_id"))
+    message.save(update_fields=(
+        "sender_key", "relation_kind", "target_source_id",
+    ))
     origin(message, owner, space, f"reply-{seq}", timezone.now())
     message.origins.update(record_locator={"analysis_reference": {
         "source_id": f"reply-{seq}", "reply_id": reply_id,
@@ -202,7 +205,8 @@ def _event_with_origin(case, seq, key, *, namespace="account:a"):
     message = add_message(conversation, seq, "Please handle INC123", sent)
     # The canonical row can have an id different from the upload alias.
     message.source_message_id = f"canonical-{seq}"
-    message.save(update_fields=("source_message_id",))
+    message.sender_key = "alice"
+    message.save(update_fields=("source_message_id", "sender_key"))
     origin(message, owner, space, key, timezone.now())
     message.origins.update(record_locator={"analysis_reference": {
         "source_id": key, "reply_id": "", "namespace": namespace,

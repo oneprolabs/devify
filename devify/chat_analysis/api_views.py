@@ -45,6 +45,7 @@ from chat_analysis.event_relevance_queries import (
     relevance_counts,
     with_viewer_relevance,
 )
+from chat_analysis.event_resolution import set_manual_status
 from chat_analysis.event_todos import correct_viewer_action, viewer_todos
 from chat_analysis.models import (
     Event,
@@ -125,6 +126,11 @@ def _event_data(event, user, *, detail=False):
     ).data
     if detail:
         data.update(todos.get(event.pk, {}))
+        data["status_resolution"] = {
+            key: value
+            for key, value in (event.status_resolution or {}).items()
+            if key not in ("sender_key", "message_key", "step_evidence")
+        }
         data["can_update_personal_actions"] = (
             SpacePermissionService.can_upload(user, event.space)
         )
@@ -567,17 +573,33 @@ class EventDetailAPIView(APIView):
             )
         serializer = EventUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        for field, value in serializer.validated_data.items():
+        event = get_object_or_404(
+            Event.objects.select_for_update(), pk=event.pk,
+        )
+        changes = dict(serializer.validated_data)
+        status_recorded = False
+        if "status" in changes:
+            status = changes.pop("status")
+            status_recorded = not changes or status != event.status
+            if status_recorded:
+                set_manual_status(event, status, request.user)
+        for field, value in changes.items():
             setattr(event, field, value)
-        event.last_activity_at = event.last_activity_at or timezone.now()
-        event.save()
+        if event.last_activity_at is None:
+            event.last_activity_at = timezone.now()
+            changes["last_activity_at"] = event.last_activity_at
+        if changes:
+            event.save(update_fields=(*changes, "updated_at"))
         audit_space_action(
             actor=request.user,
             space=space,
             action="chat.event_updated",
             resource_type="event",
             resource_id=event.pk,
-            metadata={"takeover_id": takeover.pk if takeover else None},
+            metadata={
+                "takeover_id": takeover.pk if takeover else None,
+                "status_recorded": status_recorded,
+            },
         )
         record_activity(request.auth)
         return Response({"data": _event_data(event, request.user)})

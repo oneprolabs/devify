@@ -211,7 +211,7 @@
                       <span class="ws-li-title">{{ event.title }}</span>
                     </span>
                     <span class="ws-li-meta">{{
-                      statusLabel(event.status)
+                      resolutionLabel(event) || statusLabel(event.status)
                     }}</span>
                   </button>
                 </div>
@@ -264,6 +264,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { spacesApi } from '@/api/spaces'
+import { resolutionLabel } from '@/utils/eventStatus'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true }

@@ -42,6 +42,7 @@ def event_row(event):
         "id": event.pk,
         "title": event.title,
         "status": event.status,
+        "resolution_kind": (event.status_resolution or {}).get("kind"),
         "last_activity_at": date_value(event.last_activity_at),
         "source_url": browser_link(event.space_id, "analysis", event=event.pk),
     }

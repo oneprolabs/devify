@@ -31,7 +31,12 @@ from chat_analysis.tests.test_execution import (
 )
 from chat_analysis.tests.test_scheduled_dispatch import origin
 from chat_analysis.token_budget import MessageExceedsBudget
-from chat_domain.models import Conversation, Message, MessageOrigin
+from chat_domain.models import (
+    Conversation,
+    ConversationIdentity,
+    Message,
+    MessageOrigin,
+)
 from chat_ingestion.models import UploadBatch
 from chat_ingestion.views import _analysis_summaries
 from core.settings import celery as celery_settings
@@ -366,8 +371,18 @@ def test_across_chats_same_matter_attaches_and_other_matters_stay_separate(
     sales = _group(space, "cross-sales")
     ops = _group(space, "cross-ops")
     weekend = _group(space, "cross-weekend")
-    sales_message = add_message(sales, 1, text="客户订单库连不上")
-    ops_message = add_message(ops, 1, text="订单库连接池耗尽，服务已重启")
+    sales_message = add_message(sales, 1, text="INC123 客户订单库连不上")
+    ops_message = add_message(
+        ops, 1, text="INC123 订单库服务已修复",
+    )
+    for row, sender in (
+        (sales_message, "owner-sales"), (ops_message, "owner-ops"),
+    ):
+        row.sender_key = sender
+        row.save(update_fields=("sender_key",))
+        ConversationIdentity.objects.create(
+            user=owner, conversation=row.conversation, sender_key=sender,
+        )
     weekend_message = add_message(weekend, 1, text="周日中午聚餐")
     sales_job = make_job(space, owner, sales, end_seq=1, key="cross-sales-job")
     ops_job = make_job(space, owner, ops, end_seq=1, key="cross-ops-job")
@@ -389,6 +404,7 @@ def test_across_chats_same_matter_attaches_and_other_matters_stay_separate(
             {
                 "action": "create",
                 "event_key": "order-db-outage",
+                "entity": "INC123",
                 "title": "订单库连接故障",
                 "summary": "客户订单库无法连接。",
                 "status": "in_progress",

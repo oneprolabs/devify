@@ -4,7 +4,9 @@ import json
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
+from itertools import combinations
 
+from chat_analysis.completion_evidence import has_conflicting_scope
 from chat_analysis.models import NoteEvidence
 from chat_analysis.token_budget import MessageExceedsBudget
 from chat_domain.models import MessagePart
@@ -92,6 +94,7 @@ def _candidate_payloads(job, suggestions):
             "summary": suggestion.summary[:240],
             "entity": suggestion.entity_key[:60],
             "status": suggestion.proposed_status,
+            "target": (suggestion.resolution or {}).get("target"),
             "evidence": [
                 evidence[suggestion.note_id, conversation_id, seq]
                 for seq in seqs
@@ -141,6 +144,22 @@ def _model_groups(batch, payloads, call_json, *, compact):
     groups = output.get("groups") if isinstance(output, dict) else None
     if not isinstance(groups, list):
         return batch
+
+    def compatible(group):
+        members = [payloads[i] for index in group for i in batch[index]]
+        targets = {item["target"] for item in members if item.get("target")}
+        if len(targets) > 1:
+            return False
+        scopes = [
+            " ".join((
+                item["title"], item["entity"],
+                *(row["text"] for row in item["evidence"]),
+            )) for item in members
+        ]
+        return not any(
+            has_conflicting_scope(a, b) for a, b in combinations(scopes, 2)
+        )
+
     valid = [
         group for group in groups
         if isinstance(group, list) and len(group) >= 2
@@ -150,6 +169,7 @@ def _model_groups(batch, payloads, call_json, *, compact):
             for index in group
         )
         and len(set(group)) == len(group)
+        and compatible(group)
     ]
     counts = Counter(index for group in valid for index in group)
     merged = []

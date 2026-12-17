@@ -78,6 +78,16 @@ describe('EventWorkspace', () => {
     })
   })
 
+  it('distinguishes cancellation from delivery without changing the status filter', async () => {
+    const wrapper = render({
+      events: [{ ...events[1], resolution_kind: 'cancel' }]
+    })
+    await flushPromises()
+    expect(wrapper.find('.ws-row').text()).toContain('已取消')
+    await wrapper.findAll('.ws-seg button')[0].trigger('click')
+    expect(wrapper.find('.ws-row').exists()).toBe(false)
+  })
+
   it('filters and searches loaded events and emits selection', async () => {
     const wrapper = render()
     await flushPromises()

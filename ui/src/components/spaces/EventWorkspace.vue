@@ -167,7 +167,7 @@
             ← 返回
           </button>
           <span class="ws-crumb">
-            事件 / {{ selected ? statusLabel(selected.status) : '全部' }}
+            事件 / {{ selected ? sharedStatusLabel(selected) : '全部' }}
           </span>
           <div class="ws-det-actions">
             <router-link class="ws-btn ghost" :to="`/spaces/${spaceId}/chats`">
@@ -214,7 +214,7 @@
                 ></span>
                 <span
                   >{{ personalTodoSupported ? '事件进度：' : ''
-                  }}{{ statusLabel(selected.status) }}</span
+                  }}{{ sharedStatusLabel(selected) }}</span
                 >
               </div>
               <h2 class="ws-display">{{ selected.title }}</h2>
@@ -396,6 +396,7 @@ import SkeletonRows from '@/components/ui/SkeletonRows.vue'
 import EventPersonalActions from './EventPersonalActions.vue'
 import { usePageRequests } from '@/composables/usePageRequests'
 import { spacesApi } from '@/api/spaces'
+import { resolutionLabel } from '@/utils/eventStatus'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true },
@@ -535,6 +536,8 @@ const filtered = computed(() =>
 const statusLabel = (status) =>
   ({ open: '未完成', in_progress: '进行中', done: '已完成' })[status] ||
   '状态未设置'
+const sharedStatusLabel = (event) =>
+  resolutionLabel(event) || statusLabel(event.status)
 const ringClass = (status) =>
   ({ done: 'done', in_progress: 'rel', unfinished: 'mine' })[status] || ''
 const formatDate = (value) =>
@@ -559,7 +562,7 @@ const formatShort = (value) =>
 const eventMeta = (event) => {
   const label = personalScope.value
     ? personalStatusLabel(event) || '无个人待办'
-    : statusLabel(event.status)
+    : sharedStatusLabel(event)
   const stamp = event.last_activity_at || event.opened_at
   return stamp ? `${label} · ${formatShort(stamp)}` : label
 }

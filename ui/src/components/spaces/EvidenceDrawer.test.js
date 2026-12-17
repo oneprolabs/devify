@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import EvidenceDrawer from './EvidenceDrawer.vue'
 import { spacesApi } from '@/api/spaces'
@@ -21,6 +21,7 @@ const render = (target) =>
   mount(EvidenceDrawer, { props: { spaceId: 1, target } })
 
 describe('EvidenceDrawer', () => {
+  afterEach(() => vi.unstubAllGlobals())
   beforeEach(() => {
     vi.resetAllMocks()
     spacesApi.getEventNotes.mockResolvedValue({
@@ -109,6 +110,7 @@ describe('EvidenceDrawer', () => {
   })
 
   it('opens the raw conversation focused on the cited message', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
     spacesApi.getMessages.mockResolvedValue({
       data: {
         data: {
@@ -161,6 +163,13 @@ describe('EvidenceDrawer', () => {
     const image = wrapper.find('.ev-image')
     expect(image.exists()).toBe(true)
     expect(image.attributes('src')).toBe('blob:media')
+    await image.trigger('click')
+    const preview = document.body.querySelector('[aria-label="图片预览"]')
+    expect(preview.querySelector('img').getAttribute('src')).toBe('blob:media')
+    preview.querySelector('button').click()
+    await flushPromises()
+    expect(document.body.contains(preview)).toBe(false)
+
     expect(wrapper.text()).not.toContain('[图片]')
 
     const detail = wrapper.find('.ev-btn')

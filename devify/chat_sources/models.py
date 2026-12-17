@@ -23,7 +23,7 @@ class Source(models.Model):
         on_delete=models.PROTECT,
         related_name="chat_sources",
     )
-    channel_type = models.CharField(max_length=20, choices=ChannelType.choices)
+    channel_type = models.CharField(max_length=20)
     provider = models.CharField(max_length=80)
     external_account_key = models.CharField(max_length=255)
     display_name = models.CharField(max_length=255)

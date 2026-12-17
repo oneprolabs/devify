@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import SpaceChats from './SpaceChats.vue'
+import EvidenceThread from '@/components/spaces/EvidenceThread.vue'
 import { spacesApi } from '@/api/spaces'
 
 const route = { query: {} }
@@ -172,6 +173,83 @@ describe('SpaceChats', () => {
     expect(rows[2].classes()).not.toContain('msg-outgoing')
   })
 
+  it.each(['wechat', 'whatsapp', 'another-source', 'constructor'])(
+    'uses the same sender and private media presentation for %s',
+    async (platform) => {
+      spacesApi.getConversations.mockResolvedValue({
+        data: { data: { list: [{ ...conversation, platform }] } }
+      })
+      const outgoing = {
+        ...message,
+        sender_name: 'raw-opaque-sender-value',
+        direction: 'outgoing',
+        preview: '[视频]',
+        media: [{ id: 21, kind: 'video', media_url: '/v1/private-video' }]
+      }
+      spacesApi.getMessages.mockResolvedValue({
+        data: {
+          data: {
+            list: [
+              outgoing,
+              { ...message, id: 12 },
+              {
+                id: 13,
+                direction: 'outgoing',
+                viewer_direction: 'incoming',
+                sender_key: 'opaque-id'
+              }
+            ]
+          }
+        }
+      })
+      spacesApi.getMessage.mockResolvedValue({
+        data: {
+          data: {
+            parts: [
+              { id: 21, kind: 'video', media_url: '/v1/private-video' },
+              { id: 22, kind: 'audio', media_url: '/v1/private-audio' },
+              { id: 23, kind: 'file', media_url: '/v1/private-file' }
+            ]
+          }
+        }
+      })
+
+      const wrapper = await mountPage()
+      const rows = wrapper.findAll('.msg')
+      if (platform === 'constructor') {
+        expect(wrapper.get('.conv-meta').text()).toContain('constructor')
+        expect(wrapper.get('.conv-meta').text()).not.toContain('[native code]')
+      }
+      expect(rows[0].find('.msg-meta span').exists()).toBe(false)
+      expect(rows[0].get('.msg-meta time').attributes('datetime')).toBe(
+        message.occurred_at
+      )
+      expect(rows[0].get('.msg-av').text()).toBe('我')
+      expect(rows[1].get('.msg-meta span').text()).toBe('都乐')
+      expect(rows[2].get('.msg-meta span').text()).toBe('未知发送者')
+      expect(rows[2].classes()).not.toContain('msg-outgoing')
+      await rows[0].get('button.bub').trigger('click')
+      await flushPromises()
+      expect(rows[0].get('video').attributes('src')).toBe('blob:media')
+      expect(rows[0].get('video').attributes('controls')).toBeDefined()
+      expect(rows[0].get('audio').attributes('src')).toBe('blob:media')
+      expect(rows[0].get('a.part-file').attributes('href')).toBe('blob:media')
+      wrapper.unmount()
+
+      const evidence = mount(EvidenceThread, {
+        props: { spaceId: '3', conversationId: 2 }
+      })
+      await flushPromises()
+      expect(evidence.findAll('.ev-sender').map((el) => el.text())).toEqual([
+        '我',
+        '都乐',
+        '未知发送者'
+      ])
+      expect(evidence.get('video').attributes('src')).toBe('blob:media')
+      evidence.unmount()
+    }
+  )
+
   it('loads events only when the event tab opens', async () => {
     const wrapper = await mountPage()
 
@@ -331,11 +409,14 @@ describe('SpaceChats', () => {
     expect(image.attributes('src')).toBe('blob:media')
     expect(visibleWrapper.find('.bub').exists()).toBe(false)
     await image.trigger('click')
-    expect(visibleWrapper.find('[role="dialog"] img').attributes('src')).toBe(
-      'blob:media'
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog.querySelector('img').getAttribute('src')).toBe('blob:media')
+    document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
     )
-    await visibleWrapper.find('[aria-label="关闭图片预览"]').trigger('click')
-    expect(visibleWrapper.find('[role="dialog"]').exists()).toBe(false)
+    await flushPromises()
+    expect(document.body.contains(dialog)).toBe(false)
     visibleWrapper.unmount()
     vi.unstubAllGlobals()
   })

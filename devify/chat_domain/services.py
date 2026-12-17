@@ -410,7 +410,14 @@ def upsert_message_part(
         values["media_sha256"] = media_sha256
     if media_content_type:
         values["media_content_type"] = media_content_type
-    if binding_state is not None:
+    if binding_state is not None and not (
+        part.kind == kind
+        and part.binding_state == MessagePart.BindingState.AVAILABLE
+        and part.media_sha256
+        and binding_state != MessagePart.BindingState.AVAILABLE
+        and not media_sha256
+    ):
+        # A later text-only/missing scan must not hide already saved bytes.
         values["binding_state"] = binding_state
     if source_locator is not None:
         values["source_locator"] = dict(source_locator)

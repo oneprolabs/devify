@@ -8,7 +8,12 @@ from rest_framework.test import APIClient
 
 from chat_analysis.models import Event, EventNote, Note, NoteEvidence
 from chat_domain.avatars import save_conversation_avatar, save_sender_avatar
-from chat_domain.models import Conversation, Message, MessagePart
+from chat_domain.models import (
+    Conversation,
+    ConversationIdentity,
+    Message,
+    MessagePart,
+)
 from chat_ingestion.models import UploadBatch, UploadItem
 from chat_ingestion.services import archive_path
 from spaces.models import Space, SpaceMembership, SpaceTakeover
@@ -552,3 +557,42 @@ def test_conversation_overview_counts_the_entire_authorized_space(
 
     client.force_authenticate(user=outsider)
     assert client.get(url).status_code == 404
+
+
+def test_outgoing_direction_is_relative_to_the_viewer():
+    a = User.objects.create_user(username="viewer-a")
+    b = User.objects.create_user(username="viewer-b")
+    space = make_space(a, "viewer-team")
+    SpaceMembership.objects.create(
+        space=space, user=b, role=SpaceMembership.Role.USER
+    )
+    conversation = make_conversation(space)
+    message = Message.objects.create(
+        conversation=conversation,
+        message_key="src:own",
+        sender_key="sender-a",
+        sender_name="COVB6dgGGhE0NDYzMjQyODI1NzMwQGxpCAA=",
+        direction=Message.Direction.OUTGOING,
+        ingest_seq=1,
+    )
+    ConversationIdentity.objects.create(
+        conversation=conversation, user=a, sender_key="sender-a"
+    )
+    ConversationIdentity.objects.create(
+        conversation=conversation, user=b, sender_key="sender-b"
+    )
+    client = APIClient()
+    prefix = (
+        f"/api/v1/spaces/{space.pk}/conversations/{conversation.pk}/messages"
+    )
+    for viewer, expected in [(a, "outgoing"), (b, "incoming")]:
+        client.force_authenticate(user=viewer)
+        row = client.get(prefix).data["data"]["list"][0]
+        detail = client.get(f"{prefix}/{message.pk}").data["data"]
+        assert row["direction"] == detail["direction"] == "outgoing"
+        assert row["viewer_direction"] == expected
+        assert detail["viewer_direction"] == expected
+        rail = client.get(f"/api/v1/spaces/{space.pk}/conversations")
+        rail_name = rail.data["data"]["list"][0]["last_message_sender"]
+        name = "我" if viewer == a else "未知发送者"
+        assert rail_name == row["display_sender_name"] == name

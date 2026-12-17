@@ -386,7 +386,7 @@
                         class="msg"
                         :class="{
                           'is-open': expandedMessageId === message.id,
-                          'msg-outgoing': message.direction === 'outgoing'
+                          'msg-outgoing': isChatOutgoing(message)
                         }"
                       >
                         <span class="av msg-av">
@@ -397,15 +397,13 @@
                             class="av-img"
                           />
                           <template v-else>{{
-                            initials(message.sender_name || message.sender_key)
+                            initials(chatSenderLabel(message))
                           }}</template>
                         </span>
                         <div class="msg-main">
                           <div class="msg-meta">
-                            <span>{{
-                              message.sender_name ||
-                              message.sender_key ||
-                              '未知发送者'
+                            <span v-if="!isChatOutgoing(message)">{{
+                              chatSenderLabel(message)
                             }}</span>
                             <time
                               v-if="message.occurred_at"
@@ -424,20 +422,19 @@
                               :url="part.media_url"
                               alt="图片"
                               class="bub-image"
-                              @preview="previewImage = $event"
                             />
                           </div>
                           <VoiceBubble
                             v-for="part in audioParts(message)"
                             :key="part.id"
                             :url="part.media_url"
-                            :outgoing="message.direction === 'outgoing'"
+                            :outgoing="isChatOutgoing(message)"
                           />
                           <button
                             v-if="bubbleText(message)"
                             type="button"
                             class="bub"
-                            :class="{ me: message.direction === 'outgoing' }"
+                            :class="{ me: isChatOutgoing(message) }"
                             :aria-expanded="expandedMessageId === message.id"
                             @click="toggleMessage(message)"
                           >
@@ -474,13 +471,14 @@
                                   :url="part.media_url"
                                   :alt="partLabel(part.kind)"
                                   class="part-image"
-                                  @preview="previewImage = $event"
                                 />
                                 <video
                                   v-else-if="
                                     part.kind === 'video' && part.media_url
                                   "
-                                  :src="resolveMedia(part.media_url)"
+                                  :src="
+                                    resolveMedia(part.media_url) || undefined
+                                  "
                                   controls
                                   preload="metadata"
                                   class="part-video"
@@ -489,15 +487,18 @@
                                   v-else-if="
                                     part.kind === 'audio' && part.media_url
                                   "
-                                  :src="resolveMedia(part.media_url)"
+                                  :src="
+                                    resolveMedia(part.media_url) || undefined
+                                  "
                                   controls
                                   class="part-audio"
                                 />
                                 <a
                                   v-else-if="part.media_url"
-                                  :href="resolveMedia(part.media_url)"
-                                  target="_blank"
-                                  rel="noreferrer"
+                                  :href="
+                                    resolveMedia(part.media_url) || undefined
+                                  "
+                                  download
                                   class="part-file"
                                 >
                                   打开{{ partLabel(part.kind) }}
@@ -506,9 +507,7 @@
                                   v-else-if="!part.text"
                                   class="part-state"
                                   >{{
-                                    part.binding_state === 'missing'
-                                      ? '原始图片未随本次上传同步'
-                                      : part.binding_state
+                                    partAvailabilityLabel(part.binding_state)
                                   }}</small
                                 >
                               </div>
@@ -534,30 +533,11 @@
         </main>
       </div>
     </div>
-    <div
-      v-if="previewImage"
-      class="image-preview"
-      role="dialog"
-      aria-modal="true"
-      aria-label="图片预览"
-      @click.self="previewImage = ''"
-      @keydown.esc="previewImage = ''"
-    >
-      <button
-        type="button"
-        class="image-preview-close"
-        aria-label="关闭图片预览"
-        @click="previewImage = ''"
-      >
-        ×
-      </button>
-      <img :src="previewImage" alt="图片预览" />
-    </div>
   </AppLayout>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { spacesApi } from '@/api/spaces'
@@ -566,16 +546,18 @@ import PageSpinner from '@/components/ui/PageSpinner.vue'
 import SkeletonRows from '@/components/ui/SkeletonRows.vue'
 import PrivateChatImage from '@/components/spaces/PrivateChatImage.vue'
 import { usePageRequests } from '@/composables/usePageRequests'
+import { useChatMedia } from '@/composables/useChatMedia'
 import VoiceBubble from '@/components/spaces/VoiceBubble.vue'
 import { resolutionLabel } from '@/utils/eventStatus'
+import { chatSenderLabel, isChatOutgoing } from '@/utils/chatSender'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true }
 })
 const route = useRoute()
 const { resolve: resolveAvatar } = useAvatars()
+const { resolve: resolveMedia } = useChatMedia()
 const requests = usePageRequests()
-const previewImage = ref('')
 
 const MEDIA_PLACEHOLDERS = /\[(图片|视频|语音|文件)\]/g
 const imageParts = (message) =>
@@ -706,18 +688,29 @@ const initials = (value = '') => {
   const alnum = text.match(/[A-Za-z0-9]/)
   return alnum ? alnum[0].toUpperCase() : '?'
 }
+const PLATFORM_STYLE = {
+  wechat: { label: '微信', badge: '微', className: 'wx' },
+  whatsapp: { label: 'WhatsApp', badge: 'WA', className: 'wa' },
+  email: { label: '邮件', badge: '邮', className: 'mail' },
+  line: { label: 'LINE', badge: 'L', className: 'line' }
+}
+const platformStyle = (platform) =>
+  Object.hasOwn(PLATFORM_STYLE, platform) ? PLATFORM_STYLE[platform] : null
 const platformLabel = (platform) =>
-  ({ wechat: '微信', whatsapp: 'WhatsApp', email: '邮件', line: 'LINE' })[
-    platform
-  ] || '其他来源'
-const sourceBadge = (platform) =>
-  ({ wechat: '微', whatsapp: 'WA', email: '邮', line: 'L' })[platform] || '·'
-const sourceClass = (platform) =>
-  ({ wechat: 'wx', whatsapp: 'wa', email: 'mail', line: 'line' })[platform] ||
-  'other'
+  platformStyle(platform)?.label || platform || '其他来源'
+const sourceBadge = (platform) => platformStyle(platform)?.badge || '·'
+const sourceClass = (platform) => platformStyle(platform)?.className || 'other'
 const statusLabel = (status) =>
   ({ open: '待处理', in_progress: '进行中', done: '已完成' })[status] ||
   '进行中'
+const partAvailabilityLabel = (state) =>
+  ({
+    missing: '原始附件未同步',
+    omitted: '附件未上传（超出限制或未选择）',
+    unsupported: '此附件格式暂不支持',
+    unresolved: '尚未找到原始附件'
+  })[state] || state
+
 const partLabel = (kind) =>
   ({
     image: '图片',
@@ -1163,14 +1156,7 @@ watch(
   }
 )
 
-const closePreviewOnEscape = (event) => {
-  if (event.key === 'Escape') previewImage.value = ''
-}
-onMounted(() => {
-  loadConversations()
-  window.addEventListener('keydown', closePreviewOnEscape)
-})
-onUnmounted(() => window.removeEventListener('keydown', closePreviewOnEscape))
+onMounted(loadConversations)
 </script>
 
 <style scoped>
@@ -1714,18 +1700,13 @@ onUnmounted(() => window.removeEventListener('keydown', closePreviewOnEscape))
 }
 .bub-media {
   display: flex;
-  max-width: 560px;
+  max-width: min(560px, 100%);
   flex-wrap: wrap;
   gap: 6px;
 }
-.bub-image {
-  display: block;
-  max-width: min(320px, 100%);
-  max-height: 320px;
-  border-radius: 8px;
-  background: rgb(var(--c-chip));
-  cursor: zoom-in;
-  object-fit: contain;
+.msg-outgoing .bub-media,
+.msg-outgoing .bub-media :deep(.private-chat-image) {
+  justify-content: flex-end;
 }
 .msg.is-open .bub {
   box-shadow: inset 0 0 0 1px rgb(var(--c-ac));
@@ -1744,38 +1725,6 @@ onUnmounted(() => window.removeEventListener('keydown', closePreviewOnEscape))
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.part-image {
-  display: block;
-  max-width: min(420px, 100%);
-  max-height: 360px;
-  border-radius: 8px;
-  object-fit: contain;
-  background: rgb(var(--c-chip));
-  cursor: zoom-in;
-}
-.image-preview {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 48px;
-  background: rgba(0, 0, 0, 0.82);
-}
-.image-preview img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-.image-preview-close {
-  position: absolute;
-  top: 16px;
-  right: 24px;
-  color: white;
-  font-size: 32px;
-  cursor: pointer;
 }
 .part-video {
   display: block;

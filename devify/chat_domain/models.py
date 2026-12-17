@@ -36,7 +36,7 @@ class Conversation(models.Model):
         on_delete=models.PROTECT,
         related_name="chat_conversations",
     )
-    platform = models.CharField(max_length=20, choices=Platform.choices)
+    platform = models.CharField(max_length=20)
     source_namespace = models.CharField(max_length=255)
     source_conversation_id = models.CharField(max_length=255, blank=True)
     identity_key = models.CharField(max_length=700)

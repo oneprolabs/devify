@@ -2,10 +2,13 @@
 import { flushPromises } from '@vue/test-utils'
 import { effectScope } from 'vue'
 import { expect, it, vi } from 'vitest'
-import api from '@/api'
+import api, { authSessionKey } from '@/api'
 import { usePrivateBlob } from './usePrivateBlob'
 
-vi.mock('@/api', () => ({ default: { get: vi.fn() } }))
+vi.mock('@/api', () => ({
+  default: { get: vi.fn() },
+  authSessionKey: vi.fn(() => 1)
+}))
 
 it('deduplicates shared media, limits concurrency, and cancels on disposal', async () => {
   api.get.mockImplementation(
@@ -44,5 +47,52 @@ it('deduplicates shared media, limits concurrency, and cancels on disposal', asy
   } finally {
     first.stop()
     second.stop()
+  }
+})
+
+it('revokes cached media and cancels in-flight reads when the login changes', async () => {
+  api.get.mockClear()
+  authSessionKey.mockReturnValue(10)
+  const factory = vi
+    .spyOn(URL, 'createObjectURL')
+    .mockReturnValueOnce('blob:old')
+    .mockReturnValueOnce('blob:new')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const session = effectScope()
+  let finishOldRequest
+  try {
+    const media = session.run(usePrivateBlob)
+    const asset = '/fixture-private-video'
+    api.get.mockResolvedValueOnce({ data: new Blob(['old']) })
+    media.resolve(asset)
+    await flushPromises()
+    expect(media.resolve(asset)).toBe('blob:old')
+
+    api.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOldRequest = resolve
+        })
+    )
+    media.resolve('/fixture-old-in-flight')
+    const oldSignal = api.get.mock.calls[1][1].signal
+
+    authSessionKey.mockReturnValue(null)
+    expect(media.resolve(asset)).toBe('')
+    expect(oldSignal.aborted).toBe(true)
+    expect(revoke).toHaveBeenCalledWith('blob:old')
+
+    authSessionKey.mockReturnValue(11)
+    api.get.mockResolvedValueOnce({ data: new Blob(['new']) })
+    expect(media.resolve(asset)).toBe('')
+    finishOldRequest({ data: new Blob(['stale']) })
+    await flushPromises()
+    expect(media.resolve(asset)).toBe('blob:new')
+    expect(factory).toHaveBeenCalledTimes(2)
+  } finally {
+    session.stop()
+    revoke.mockRestore()
+    factory.mockRestore()
+    authSessionKey.mockReturnValue(1)
   }
 })

@@ -1,3 +1,5 @@
+import re
+
 from rest_framework import serializers
 
 from chat_domain.models import (
@@ -70,6 +72,26 @@ def message_preview(message, limit=280):
     return preview
 
 
+def viewer_message_direction(message, viewer_keys):
+    if viewer_keys is None:
+        return None
+    if message.sender_key and message.sender_key in viewer_keys:
+        return Message.Direction.OUTGOING
+    if message.direction == Message.Direction.OUTGOING:
+        return Message.Direction.INCOMING
+    return message.direction
+
+
+def display_sender_name(message, viewer_keys):
+    if viewer_message_direction(message, viewer_keys) == "outgoing":
+        return "我"
+    name = (message.sender_name or "").strip()
+    opaque = re.fullmatch(r"[A-Za-z0-9_+/=-]{36,}", name)
+    if opaque and any(char.isdigit() for char in name):
+        return "未知发送者"
+    return name or "未知发送者"
+
+
 class ConversationListSerializer(serializers.ModelSerializer):
     last_message_preview = serializers.SerializerMethodField()
     last_message_sender = serializers.SerializerMethodField()
@@ -94,7 +116,8 @@ class ConversationListSerializer(serializers.ModelSerializer):
         message = self._latest_message(obj)
         if message is None:
             return ""
-        return message.sender_name or message.sender_key or ""
+        keys_by_chat = self.context.get("viewer_keys_by_conversation", {})
+        return display_sender_name(message, keys_by_chat.get(obj.pk, set()))
 
     class Meta:
         model = Conversation
@@ -220,6 +243,17 @@ class MessageMediaSerializer(serializers.ModelSerializer):
 
 
 class MessageListSerializer(serializers.ModelSerializer):
+    viewer_direction = serializers.SerializerMethodField()
+    display_sender_name = serializers.SerializerMethodField()
+
+    def get_viewer_direction(self, obj):
+        return viewer_message_direction(
+            obj, self.context.get("viewer_sender_keys"),
+        )
+
+    def get_display_sender_name(self, obj):
+        return display_sender_name(obj, self.context.get("viewer_sender_keys"))
+
     preview = serializers.SerializerMethodField()
     sender_avatar_url = serializers.SerializerMethodField()
     media = serializers.SerializerMethodField()
@@ -256,6 +290,8 @@ class MessageListSerializer(serializers.ModelSerializer):
             "sender_key",
             "sender_name",
             "direction",
+            "viewer_direction",
+            "display_sender_name",
             "occurred_at",
             "source_order",
             "ingest_seq",

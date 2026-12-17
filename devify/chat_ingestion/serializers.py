@@ -1,5 +1,10 @@
 from rest_framework import serializers
 
+from chat_domain.platforms import (
+    CHAT_PLATFORM_MAX_LENGTH,
+    CHAT_PLATFORM_PATTERN,
+    RESERVED_UPLOAD_PLATFORMS,
+)
 from chat_ingestion.models import UploadBatch, UploadItem
 
 
@@ -9,8 +14,8 @@ class UploadBatchCreateSerializer(serializers.Serializer):
     # spellings instead of silently dropping the declared checksum.
     FIELD_ALIASES = {"archive_sha_256": "archive_sha256"}
 
-    source_type = serializers.ChoiceField(
-        choices=UploadBatch.SourceType.choices
+    source_type = serializers.RegexField(
+        CHAT_PLATFORM_PATTERN, max_length=CHAT_PLATFORM_MAX_LENGTH,
     )
     source_account_id = serializers.CharField(
         max_length=255, required=False, allow_blank=True
@@ -36,6 +41,11 @@ class UploadBatchCreateSerializer(serializers.Serializer):
     archive_size = serializers.IntegerField(
         min_value=0, required=False, allow_null=True
     )
+
+    def validate_source_type(self, value):
+        if value in RESERVED_UPLOAD_PLATFORMS:
+            raise serializers.ValidationError("Not a chat upload source.")
+        return value
 
     def to_internal_value(self, data):
         if hasattr(data, "items"):

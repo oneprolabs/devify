@@ -22,13 +22,11 @@
         class="ev-msg"
         :class="{
           focus: isFocus(message),
-          out: message.direction === 'outgoing'
+          out: isChatOutgoing(message)
         }"
       >
         <div class="ev-msg-meta">
-          <span class="ev-sender">{{
-            message.sender_name || message.sender_key || '未知发送者'
-          }}</span>
+          <span class="ev-sender">{{ chatSenderLabel(message) }}</span>
           <time v-if="message.occurred_at" :datetime="message.occurred_at">
             {{ clock(message.occurred_at) }}
           </time>
@@ -36,12 +34,11 @@
         </div>
         <div v-if="message.media?.length" class="ev-media">
           <template v-for="part in message.media" :key="part.id">
-            <img
-              v-if="part.kind === 'image' && mediaUrl(part)"
-              :src="mediaUrl(part)"
+            <PrivateChatImage
+              v-if="part.kind === 'image' && part.media_url"
+              :url="part.media_url"
               alt="图片"
               class="ev-image"
-              loading="lazy"
             />
             <video
               v-else-if="part.kind === 'video' && mediaUrl(part)"
@@ -59,8 +56,7 @@
             <a
               v-else-if="part.kind === 'file' && mediaUrl(part)"
               :href="mediaUrl(part)"
-              target="_blank"
-              rel="noreferrer"
+              download
               class="ev-file"
               >打开文件</a
             >
@@ -78,6 +74,8 @@
 import { nextTick, ref, watch } from 'vue'
 import { spacesApi } from '@/api/spaces'
 import { useChatMedia } from '@/composables/useChatMedia'
+import PrivateChatImage from '@/components/spaces/PrivateChatImage.vue'
+import { chatSenderLabel, isChatOutgoing } from '@/utils/chatSender'
 
 const props = defineProps({
   spaceId: { type: [String, Number], required: true },
@@ -262,14 +260,6 @@ watch(() => [props.spaceId, props.conversationId, props.focusMessageId], load, {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.ev-image {
-  display: block;
-  max-width: min(320px, 100%);
-  max-height: 280px;
-  border-radius: 8px;
-  background: rgb(var(--c-chip));
-  object-fit: contain;
 }
 .ev-video {
   display: block;

@@ -1,4 +1,5 @@
 import zipfile
+from collections import defaultdict
 
 from django.db.models import (
     Count,
@@ -23,6 +24,7 @@ from chat_domain.media import media_path
 from chat_domain.models import (
     Conversation,
     ConversationAvatar,
+    ConversationIdentity,
     Message,
     MessagePart,
     SenderAvatar,
@@ -226,7 +228,12 @@ class SpaceConversationListAPIView(APIView):
         data = ConversationListSerializer(
             page,
             many=True,
-            context={"latest_messages": _latest_messages(page)},
+            context={
+                "latest_messages": _latest_messages(page),
+                "viewer_keys_by_conversation": _viewer_keys_by_conversation(
+                    request.user, [item.pk for item in page],
+                ),
+            },
         ).data
         if takeover:
             audit_space_action(
@@ -284,10 +291,30 @@ class SpaceConversationDetailAPIView(APIView):
                     context={
                         "space_id": space.pk,
                         "latest_messages": _latest_messages([conversation]),
+                        "viewer_keys_by_conversation": (
+                            _viewer_keys_by_conversation(
+                                request.user, [conversation.pk],
+                            )
+                        ),
                     },
                 ).data
             }
         )
+
+
+def _viewer_keys_by_conversation(user, conversation_ids):
+    grouped = defaultdict(set)
+    rows = ConversationIdentity.objects.filter(
+        user=user, conversation_id__in=conversation_ids,
+    ).values_list("conversation_id", "sender_key")
+    for conversation_id, key in rows:
+        grouped[conversation_id].add(key)
+    return grouped
+
+
+def _viewer_sender_keys(user, conversation_id):
+    grouped = _viewer_keys_by_conversation(user, [conversation_id])
+    return grouped[conversation_id]
 
 
 class SpaceMessageListAPIView(APIView):
@@ -342,6 +369,9 @@ class SpaceMessageListAPIView(APIView):
             context={
                 "space_id": space.pk,
                 "sender_avatars": _sender_avatars(space, page),
+                "viewer_sender_keys": _viewer_sender_keys(
+                    request.user, conversation.pk,
+                ),
             },
         ).data
         if takeover:
@@ -398,6 +428,9 @@ class SpaceMessageDetailAPIView(APIView):
                     context={
                         "space_id": space.pk,
                         "sender_avatars": _sender_avatars(space, [message]),
+                        "viewer_sender_keys": _viewer_sender_keys(
+                            request.user, message.conversation_id,
+                        ),
                     },
                 ).data
             }

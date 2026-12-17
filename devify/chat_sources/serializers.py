@@ -1,9 +1,16 @@
 from chat_sources.models import Source, SourceImport
 from rest_framework import serializers
 
+from chat_domain.platforms import (
+    CHAT_PLATFORM_MAX_LENGTH,
+    CHAT_PLATFORM_PATTERN,
+)
+
 
 class SourceCreateSerializer(serializers.Serializer):
-    channel_type = serializers.ChoiceField(choices=Source.ChannelType.choices)
+    channel_type = serializers.RegexField(
+        CHAT_PLATFORM_PATTERN, max_length=CHAT_PLATFORM_MAX_LENGTH,
+    )
     provider = serializers.CharField(max_length=80)
     external_account_key = serializers.CharField(max_length=255)
     display_name = serializers.CharField(max_length=255)

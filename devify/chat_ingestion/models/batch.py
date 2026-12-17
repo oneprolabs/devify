@@ -55,7 +55,7 @@ class UploadBatch(models.Model):
         blank=True,
         related_name="upload_batch",
     )
-    source_type = models.CharField(max_length=20, choices=SourceType.choices)
+    source_type = models.CharField(max_length=20)
     source_account_id = models.CharField(max_length=255, blank=True)
     # Captured from the desktop client's access token when the upload is
     # created. Web uploads leave it blank; it is only used to show which

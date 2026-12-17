@@ -18,6 +18,7 @@ both from the central directory and while streaming.
 import hashlib
 import io
 import json
+import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import timezone as dt_timezone
@@ -27,6 +28,12 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 
+from chat_domain.platforms import (
+    CHAT_PLATFORM_MAX_LENGTH,
+    CHAT_PLATFORM_PATTERN,
+    RESERVED_UPLOAD_PLATFORMS,
+)
+
 MANIFEST_MEMBER = "manifest.json"
 CONVERSATIONS_MEMBER = "conversations.jsonl"
 MESSAGES_MEMBER = "messages.jsonl"
@@ -34,7 +41,8 @@ PARTS_MEMBER = "message_parts.jsonl"
 ORIGINS_MEMBER = "origins.jsonl"
 AVATARS_MEMBER = "avatars.jsonl"
 REQUIRED_MEMBERS = (MANIFEST_MEMBER, CONVERSATIONS_MEMBER, MESSAGES_MEMBER)
-SUPPORTED_PLATFORMS = ("wechat", "whatsapp", "line")
+LEGACY_PLATFORMS = ("wechat", "whatsapp", "line")
+NORMALIZED_SCHEMA = "chat.v1"
 
 MANIFEST_MAX_BYTES = 2 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
@@ -276,9 +284,17 @@ class ChatPackage:
         timezone = str(payload.get("timezone") or "").strip()
         if not schema_version:
             raise ManifestInvalid("manifest.json requires a schema_version.")
-        if platform not in SUPPORTED_PLATFORMS:
+        if (
+            len(platform) > CHAT_PLATFORM_MAX_LENGTH
+            or not re.fullmatch(CHAT_PLATFORM_PATTERN, platform)
+            or platform in RESERVED_UPLOAD_PLATFORMS
+            or (
+                schema_version != NORMALIZED_SCHEMA
+                and platform not in LEGACY_PLATFORMS
+            )
+        ):
             raise ManifestInvalid("manifest.json has an unsupported platform.")
-        if schema_version != f"{platform}.v1":
+        if schema_version not in (NORMALIZED_SCHEMA, f"{platform}.v1"):
             raise ManifestInvalid(
                 "manifest.json schema_version does not match the platform."
             )

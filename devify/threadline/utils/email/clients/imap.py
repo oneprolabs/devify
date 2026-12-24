@@ -9,7 +9,7 @@ import logging
 import re
 import socket
 import ssl
-from typing import Dict, Generator, Optional
+from typing import Dict, Generator
 
 from billiard.exceptions import SoftTimeLimitExceeded
 from django.utils.translation import gettext_lazy as _
@@ -156,7 +156,8 @@ class IMAPClient:
             client.login(username, password)
 
             logger.info(
-                f"[{self.user_context}] Successfully connected to IMAP server: "
+                f"[{self.user_context}] Successfully connected "
+                "to IMAP server: "
                 f"{self.imap_host}:{self.imap_port}"
             )
             return client

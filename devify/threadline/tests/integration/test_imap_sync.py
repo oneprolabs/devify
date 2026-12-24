@@ -557,7 +557,6 @@ def test_strict_parser_rejects_body_extraction_error(tmp_path):
         parser._get_part_content(part)
 
 
-
 @pytest.mark.django_db
 def test_slow_body_is_interrupted_by_mailbox_budget(mailbox, monkeypatch):
     monkeypatch.setattr(
@@ -616,7 +615,6 @@ def test_distinct_message_ids_with_same_header_hash_are_not_lost(mailbox):
     assert run(mailbox, second)["emails_processed"] == 1
     assert EmailMessage.objects.filter(mailbox=mailbox).count() == 2
     second.imap_client.delete_uid.assert_called_once_with(2)
-
 
 
 @pytest.mark.django_db

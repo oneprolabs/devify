@@ -9,9 +9,13 @@ def test_imap_event_scrubs_sensitive_fields_and_groups_stably():
     secret = "synthetic-private-email-content"
     event = {
         "transaction": "threadline.tasks.email_fetch.imap_email_fetch",
-        "extra": {"celery-job": {"task_name":
-                  "threadline.tasks.email_fetch.imap_email_fetch",
-                  "args": [secret]}, "raw": secret},
+        "extra": {
+            "celery-job": {
+                "task_name": "threadline.tasks.email_fetch.imap_email_fetch",
+                "args": [secret],
+            },
+            "raw": secret,
+        },
         "breadcrumbs": {"values": [{"message": secret}]},
         "request": {"data": secret},
         "user": {"email": secret},

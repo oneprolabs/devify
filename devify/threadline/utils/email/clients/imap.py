@@ -6,10 +6,12 @@ Pure IMAP client without email parsing logic
 
 import imaplib
 import logging
+import re
 import socket
 import ssl
-from typing import Dict, Generator, Optional
+from typing import Dict, Generator
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from django.utils.translation import gettext_lazy as _
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,14 @@ def _relaxed_ssl_context() -> ssl.SSLContext:
     return context
 
 
+class IMAPSyncError(Exception):
+    """A sanitized synchronization failure, never raw IMAP payload."""
+
+
+class IMAPConnectionLost(IMAPSyncError):
+    pass
+
+
 class IMAPClient:
     """
     Pure IMAP client for connecting to and fetching emails from IMAP servers.
@@ -47,6 +57,7 @@ class IMAPClient:
 
     IMAP_SSL_DEFAULT_PORT = 993
     IMAP_DEFAULT_PORT = 143
+    SOCKET_TIMEOUT = 20
     DEFAULT_EMAIL_FOLDER = 'INBOX'
     SEARCH_CRITERIA_UNSEEN = 'UNSEEN'
     SEARCH_CRITERIA_FROM = 'FROM'
@@ -125,6 +136,7 @@ class IMAPClient:
             logger.error(error_msg)
             raise ValueError(error_msg)
 
+        client = None
         try:
             logger.info(
                 f"[{self.user_context}] Connecting to IMAP server: "
@@ -134,18 +146,29 @@ class IMAPClient:
             client = (
                 self._connect_ssl()
                 if self.use_ssl
-                else imaplib.IMAP4(self.imap_host, self.imap_port)
+                else imaplib.IMAP4(
+                    self.imap_host, self.imap_port,
+                    timeout=self.SOCKET_TIMEOUT,
+                )
             )
 
             logger.info(f"Attempting login as: {username}")
             client.login(username, password)
 
             logger.info(
-                f"[{self.user_context}] Successfully connected to IMAP server: "
+                f"[{self.user_context}] Successfully connected "
+                "to IMAP server: "
                 f"{self.imap_host}:{self.imap_port}"
             )
             return client
 
+        except SoftTimeLimitExceeded:
+            if client is not None:
+                try:
+                    client.shutdown()
+                except (OSError, imaplib.IMAP4.error):
+                    pass
+            raise
         except imaplib.IMAP4.error as e:
             raise ValueError(
                 self._explain(
@@ -268,6 +291,7 @@ class IMAPClient:
                 self.imap_host,
                 self.imap_port,
                 ssl_context=_strict_ssl_context(),
+                timeout=self.SOCKET_TIMEOUT,
             )
         except ssl.SSLError as strict_error:
             logger.warning(
@@ -279,6 +303,7 @@ class IMAPClient:
                 self.imap_host,
                 self.imap_port,
                 ssl_context=_relaxed_ssl_context(),
+                timeout=self.SOCKET_TIMEOUT,
             )
             logger.warning(
                 f"[{self.user_context}] Connected to {self.imap_host} over "
@@ -311,19 +336,24 @@ class IMAPClient:
             self._imap_client = self._connect_and_login_imap()
         return self._imap_client is not None
 
-    def disconnect(self):
-        """
-        Disconnect from IMAP server.
-        """
-        if self._imap_client:
+    def disconnect(self, abort=False):
+        client, self._imap_client = self._imap_client, None
+        if client is None:
+            return
+        try:
+            if abort:
+                # A partial literal cannot be drained safely using LOGOUT.
+                client.shutdown()
+            else:
+                client.logout()
+        except SoftTimeLimitExceeded:
             try:
-                self._imap_client.logout()
-                logger.info("Disconnected from IMAP server")
-            except Exception as e:
-                logger.error(
-                    f"Error disconnecting from IMAP server: {e}"
-                )
-            self._imap_client = None
+                client.shutdown()
+            except (OSError, imaplib.IMAP4.error):
+                pass
+            raise
+        except Exception:
+            logger.warning("IMAP connection cleanup failed")
 
     @property
     def imap_host(self) -> str:
@@ -357,7 +387,7 @@ class IMAPClient:
         Get the email folder to scan.
         """
         return self.filter_config.get(
-            'folder', self.DEFAULT_EMAIL_FOLDER
+            'folder', self.imap_config.get('folder', self.DEFAULT_EMAIL_FOLDER)
         )
 
     @property
@@ -466,93 +496,136 @@ class IMAPClient:
                 f"[{self.user_context}] Deleted email {message_number} "
                 f"from server"
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(
                 f"[{self.user_context}] Failed to delete email "
                 f"{message_number}: {e}"
             )
 
-    def scan_emails(self) -> Generator[bytes, None, None]:
-        """
-        Scan emails from IMAP server and yield raw email data.
-        """
+    def select_mailbox(self):
+        status, _ = self.imap_client.select(
+            self.folder, readonly=not self.imap_config.get(
+                "delete_after_fetch", False
+            )
+        )
+        if status != "OK":
+            raise IMAPSyncError("IMAP mailbox selection failed")
+
+    def _search(self, uid=False):
+        criteria = self.search_criteria
+        charset = None
+        if any(ord(char) > 127 for char in criteria):
+            criteria = criteria.encode("utf-8")
+            charset = "UTF-8"
+        if uid:
+            args = ("CHARSET", charset, criteria) if charset else (criteria,)
+            status, numbers = self.imap_client.uid("SEARCH", *args)
+        else:
+            status, numbers = self.imap_client.search(charset, criteria)
+        if status != "OK" or not numbers or numbers[0] is None:
+            # A rejected filter must not turn into a full-mailbox download.
+            raise IMAPSyncError("IMAP search failed")
+        return numbers[0].split()
+
+    def uidvalidity(self):
+        _, values = self.imap_client.response("UIDVALIDITY")
+        if not values or values[0] is None:
+            raise IMAPSyncError("IMAP UIDVALIDITY unavailable")
         try:
-            logger.info(f"Search email from folder: {self.folder}")
-            status, data = self.imap_client.select(self.folder)
-            if status != 'OK':
-                logger.error(f"Failed to select folder '{self.folder}': {data}")
-                return
+            value = int(values[0])
+        except (ValueError, TypeError):
+            raise IMAPSyncError("IMAP UIDVALIDITY invalid") from None
+        if not 0 < value <= 0xffffffff:
+            raise IMAPSyncError("IMAP UIDVALIDITY invalid")
+        return value
 
-            logger.info(f"Search criteria: {self.search_criteria}")
-            # Non-ASCII criteria have to travel as bytes with a charset;
-            # handing imaplib a str with Chinese in it raises before the
-            # request is ever sent.
-            criteria = self.search_criteria
-            charset = None
-            if any(ord(char) > 127 for char in criteria):
-                criteria = criteria.encode('utf-8')
-                charset = 'UTF-8'
+    def search_uids(self):
+        try:
+            numbers = sorted({int(uid) for uid in self._search(uid=True)})
+        except (ValueError, TypeError):
+            raise IMAPSyncError("IMAP search returned invalid UIDs") from None
+        if any(not 0 < uid <= 0xffffffff for uid in numbers):
+            raise IMAPSyncError("IMAP search returned invalid UIDs")
+        return numbers
 
-            status, message_numbers = self.imap_client.search(
-                charset, criteria
+    def fetch_uid(self, uid, header=False):
+        section = "HEADER" if header else ""
+        try:
+            status, data = self.imap_client.uid(
+                "FETCH", str(uid), f"(UID BODY.PEEK[{section}])"
             )
-
-            if status != 'OK':
-                if self.search_criteria != self.SEARCH_CRITERIA_ALL:
-                    logger.warning(
-                        f"[{self.user_context}] Search with criteria "
-                        f"'{self.search_criteria}' returned {status}, "
-                        f"falling back to ALL search"
-                    )
-                    status, message_numbers = self.imap_client.search(
-                        None, self.SEARCH_CRITERIA_ALL
-                    )
-                if status != 'OK':
-                    logger.error(f"Failed to search emails: {status}")
-                    return
-
-            message_number_list = message_numbers[0].split()
-            logger.info(
-                f"Found {len(message_number_list)} emails to process"
-            )
-
-            delete_after_fetch = self.imap_config.get(
-                'delete_after_fetch', False
-            )
-
-            for message_number in message_number_list:
-                try:
-                    status, email_data = self.imap_client.fetch(
-                        message_number, '(RFC822)'
-                    )
-                    if status != 'OK':
-                        logger.warning(
-                            f"Failed to fetch email {message_number}: {status}"
-                        )
-                        continue
-                    raw_email = email_data[0][1]
-
-                    yield raw_email
-
-                    if delete_after_fetch:
-                        self._delete_email(message_number)
-
-                except Exception as e:
-                    logger.error(
-                        f"Error processing email {message_number}: {e}"
-                    )
-                    continue
-        except Exception as e:
-            # A single unreadable message is worth skipping past, which the
-            # inner handler does. Failing to connect, log in or open the
-            # folder is not: it makes the whole run meaningless. Swallowing
-            # it here handed the caller an empty generator, which reads as
-            # "connected fine, no new mail" — so the mailbox kept recording
-            # success while it had not reached the server in weeks.
-            logger.error(f"Error scanning emails: {e}")
+            if status != "OK":
+                raise IMAPSyncError("IMAP message fetch rejected")
+            data = data or []
+            for index, item in enumerate(data):
+                if isinstance(item, tuple) and len(item) == 2:
+                    envelope = item[0]
+                    # Some servers send the UID after the literal.
+                    if (
+                        index + 1 < len(data)
+                        and isinstance(data[index + 1], bytes)
+                        and data[index + 1].startswith(b" ")
+                    ):
+                        envelope += b" " + data[index + 1]
+                    match = re.search(rb"\bUID (\d+)\b", envelope)
+                    if match and int(match.group(1)) == uid:
+                        if isinstance(item[1], bytes):
+                            return item[1]
+            raise IMAPConnectionLost("IMAP incomplete fetch response")
+        except SoftTimeLimitExceeded:
+            self.disconnect(abort=True)
             raise
+        except (imaplib.IMAP4.abort, OSError, IMAPConnectionLost):
+            self.disconnect(abort=True)
+            raise IMAPConnectionLost(
+                "IMAP connection lost during fetch"
+            ) from None
+        except imaplib.IMAP4.error:
+            self.disconnect(abort=True)
+            raise IMAPConnectionLost(
+                "IMAP command failed during fetch"
+            ) from None
+
+    def delete_uid(self, uid):
+        """Honor the existing setting only after a durable save."""
+        status, _ = self.imap_client.uid(
+            "STORE", str(uid), "+FLAGS.SILENT", "\\Deleted"
+        )
+        if status != "OK":
+            raise IMAPSyncError("IMAP deletion rejected")
+        if "UIDPLUS" in self.imap_client.capabilities:
+            status, _ = self.imap_client.uid("EXPUNGE", str(uid))
+        # Without UIDPLUS, leave the exact UID marked deleted. A global
+        # EXPUNGE could permanently remove unrelated messages.
+        if status != "OK":
+            raise IMAPSyncError("IMAP deletion rejected")
+
+    def scan_emails(self) -> Generator[bytes, None, None]:
+        """Legacy caller: stop immediately when the protocol is interrupted."""
+        abort = True
+        try:
+            self.select_mailbox()
+            for message_number in self._search():
+                status, data = self.imap_client.fetch(
+                    message_number, "(BODY.PEEK[])"
+                )
+                if (
+                    status != "OK" or not data
+                    or not isinstance(data[0], tuple)
+                ):
+                    raise IMAPSyncError("IMAP message fetch rejected")
+                yield data[0][1]
+                if self.imap_config.get("delete_after_fetch", False):
+                    self._delete_email(message_number)
+            abort = False
+        except SoftTimeLimitExceeded:
+            raise
+        except (imaplib.IMAP4.error, OSError):
+            raise IMAPSyncError("IMAP connection lost during fetch") from None
         finally:
-            self.disconnect()
+            self.disconnect(abort=abort)
 
     def __enter__(self):
         """

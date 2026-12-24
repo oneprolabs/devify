@@ -12,6 +12,7 @@ import shutil
 from collections import defaultdict
 from typing import Dict, List, Optional
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.contrib.auth.models import User
 
@@ -42,7 +43,7 @@ class EmailSaveService:
         self._mappings_loaded = False
 
     def save_email(
-        self, user_id: int, email_data: Dict, mailbox=None
+        self, user_id: int, email_data: Dict, mailbox=None, strict=False
     ) -> EmailMessage:
         """
         Save email to database
@@ -109,16 +110,28 @@ class EmailSaveService:
 
             attachments = email_data.get("attachments", [])
             if attachments:
-                self.process_attachments(user_id, email_msg, attachments)
+                if strict:
+                    self.process_attachments(
+                        user_id, email_msg, attachments, strict=True
+                    )
+                else:
+                    self.process_attachments(user_id, email_msg, attachments)
 
             return email_msg
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
-            logger.debug(f"Failed to save email to database: {exc}")
+            if not strict:
+                logger.debug(f"Failed to save email to database: {exc}")
             raise
 
     def process_attachments(
-        self, user_id: int, email_msg: EmailMessage, attachments: List[Dict]
+        self,
+        user_id: int,
+        email_msg: EmailMessage,
+        attachments: List[Dict],
+        strict=False,
     ) -> List[EmailAttachment]:
         """
         Process email attachments from parsed metadata
@@ -169,6 +182,8 @@ class EmailSaveService:
                     if not source_file_path or not os.path.exists(
                         source_file_path
                     ):
+                        if strict:
+                            raise ValueError("Email attachment file missing")
                         logger.warning(
                             f"Skipping attachment {filename}: "
                             f"file not found at {source_file_path}"
@@ -220,7 +235,11 @@ class EmailSaveService:
                         f"stored at {dest_file_path}"
                     )
 
+                except SoftTimeLimitExceeded:
+                    raise
                 except Exception as exc:
+                    if strict:
+                        raise
                     logger.error(
                         f"Failed to process attachment {filename}: {exc}"
                     )
@@ -231,8 +250,11 @@ class EmailSaveService:
             )
             return created_attachments
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
-            logger.error(f"Failed to process attachments: {exc}")
+            if not strict:
+                logger.error(f"Failed to process attachments: {exc}")
             raise
 
     def _compute_file_md5(self, file_path: str) -> str:

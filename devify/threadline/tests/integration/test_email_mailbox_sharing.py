@@ -104,10 +104,7 @@ def test_a_shared_mailbox_stores_one_message_visible_in_both_spaces():
     assert message.mailbox_id == mailbox.pk
     assert message.space_id == team.pk
     assert (
-        EmailMessage.objects.filter(
-            message_id=message.message_id
-        ).count()
-        == 1
+        EmailMessage.objects.filter(message_id=message.message_id).count() == 1
     )
 
     client = client_for(owner)
@@ -295,9 +292,10 @@ def test_the_same_message_id_from_two_mailboxes_is_stored_once_per_source():
         owner.id, email_data("<same@example.com>"), mailbox=personal_mailbox
     )
 
-    assert EmailMessage.objects.filter(
-        message_id="<same@example.com>"
-    ).count() == 2
+    assert (
+        EmailMessage.objects.filter(message_id="<same@example.com>").count()
+        == 2
+    )
 
 
 def test_a_legacy_message_without_a_mailbox_stays_readable_in_its_space():
@@ -523,10 +521,18 @@ def test_fetch_user_imap_emails_passes_the_mailbox_to_save(
     email = email_data("<fetch-pass@example.com>")
 
     processor = Mock()
-    processor.process_emails.return_value = [email]
+    processor.filter_config = {}
+    processor.imap_client.imap_config = {}
+    processor.imap_client.uidvalidity.return_value = 1
+    processor.imap_client.search_uids.return_value = [1]
+    processor.email_parser.header_identity.return_value = (
+        email["message_id"],
+        "",
+    )
+    processor.email_parser.parse_from_bytes.return_value = email
+    processor._wanted.return_value = True
     mock_processor_class.return_value = processor
-    save_service = Mock()
-    save_service.save_email.return_value = None
+    save_service = Mock(wraps=EmailSaveService())
     mock_save_service_class.return_value = save_service
 
     result = fetch_user_imap_emails(
@@ -543,7 +549,7 @@ def test_fetch_user_imap_emails_passes_the_mailbox_to_save(
     )
 
     save_service.save_email.assert_called_once_with(
-        owner.id, email, mailbox=mailbox
+        owner.id, email, mailbox=mailbox, strict=True
     )
     assert result["status"] == "completed"
 

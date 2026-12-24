@@ -618,7 +618,13 @@ class TaskTracer:
         self._sync_threadline_progress_snapshot(failure_metadata)
 
         self._queue_failure_notification(failure_metadata, error_msg)
-        logger.error(f"{self.context_summary(details)} failed: {error_msg}")
+        if self.task_type == "IMAP_EMAIL_FETCH":
+            # One stable log per failed synchronization task, not per UID.
+            logger.error("IMAP email fetch task failed: %s", error_msg)
+        else:
+            logger.error(
+                f"{self.context_summary(details)} failed: {error_msg}"
+            )
 
     def _should_skip_failure_notification(self, details: Dict) -> bool:
         if self.task_type != "EMAIL_WORKFLOW":

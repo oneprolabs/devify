@@ -36,6 +36,7 @@ from email.utils import parsedate_to_datetime
 from io import BytesIO
 from typing import Any, Dict, List, Optional, Tuple
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from bs4 import BeautifulSoup
 from django.utils import timezone
 from email_validator import EmailNotValidError, validate_email
@@ -90,6 +91,7 @@ class EmailFlankerParser:
             attachment_dir: Directory for storing email attachments
         """
         self.attachment_dir = attachment_dir
+        self.strict_fetch = False
         self.file_detector = FileTypeDetector()
         self.image_processor = EmailImageProcessor()
 
@@ -115,7 +117,8 @@ class EmailFlankerParser:
         """
         # Validate input
         if not email_data:
-            logger.error("Empty email data provided")
+            if not self.strict_fetch:
+                logger.error("Empty email data provided")
             return None
 
         try:
@@ -123,7 +126,8 @@ class EmailFlankerParser:
             message = mime.from_string(email_data)
 
             if not message:
-                logger.error("Failed to parse email with mime library")
+                if not self.strict_fetch:
+                    logger.error("Failed to parse email with mime library")
                 return None
 
             # Extract and decode email headers
@@ -149,7 +153,9 @@ class EmailFlankerParser:
                 else:
                     received_at = timezone.now()
             except (ValueError, TypeError) as e:
-                logger.warning(f"Failed to parse email date '{date_str}': {e}")
+                logger.warning(
+                    "Failed to parse email date: %s", type(e).__name__
+                )
                 received_at = timezone.now()
 
             # Extract text and HTML content from message
@@ -185,7 +191,11 @@ class EmailFlankerParser:
                 "attachments": attachments,
             }
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
+            if self.strict_fetch:
+                raise
             logger.error(f"Failed to parse email with mime library: {e}")
             return None
 
@@ -203,6 +213,8 @@ class EmailFlankerParser:
             with open(file_path, "rb") as f:
                 email_data = f.read()
             return self.parse_from_bytes(email_data)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Failed to parse email from file {file_path}: {e}")
             return None
@@ -220,6 +232,8 @@ class EmailFlankerParser:
         try:
             email_data = raw_content.encode("utf-8")
             return self.parse_from_bytes(email_data)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Failed to parse email from string: {e}")
             return None
@@ -233,6 +247,29 @@ class EmailFlankerParser:
             return True
         except EmailNotValidError:
             return False
+
+    def header_identity(self, raw_header):
+        """Match only a fully identified existing message without its body."""
+        try:
+            message = mime.from_string(raw_header)
+            raw_id, _, _ = self._extract_thread_headers(message)
+            date = parsedate_to_datetime(str(message.headers.get("Date", "")))
+            if date is None:
+                return None
+            if timezone.is_naive(date):
+                date = timezone.make_aware(date)
+            stable_id = self._generate_message_id(
+                self._decode_header(str(message.headers.get("Subject", ""))),
+                self._decode_header(str(message.headers.get("From", ""))),
+                self._decode_header(str(message.headers.get("To", ""))),
+                date,
+            )
+            return stable_id, raw_id
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            # Incomplete or unusual legacy headers need a full fetch.
+            return None
 
     def _generate_message_id(
         self, subject: str, sender: str, recipients: str, received_at
@@ -353,8 +390,12 @@ class EmailFlankerParser:
 
             return "".join(result_parts)
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
-            logger.warning(f'Failed to decode header "{header_value}": {e}')
+            logger.warning(
+                "Failed to decode email header: %s", type(e).__name__
+            )
             return header_value
 
     def _extract_content(self, message) -> Tuple[str, str]:
@@ -468,8 +509,12 @@ class EmailFlankerParser:
 
                 return content
             return ""
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
-            logger.warning(f"Failed to decode email part: {e}")
+            if self.strict_fetch:
+                raise
+            logger.warning("Failed to decode email part: %s", type(e).__name__)
             return ""
 
     def _extract_inline_images(self, message) -> Dict[str, Dict[str, Any]]:
@@ -673,9 +718,13 @@ class EmailFlankerParser:
                     text_content, image_placeholders
                 )
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
+            if self.strict_fetch:
+                raise
             logger.warning(
-                f"Failed to position images using " f"EmailImageProcessor: {e}"
+                "Failed to position email images: %s", type(e).__name__
             )
             # Fallback to simple image embedding
             return self._embed_images_in_text(text_content, image_placeholders)
@@ -767,9 +816,13 @@ class EmailFlankerParser:
 
             return text_content.strip()
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
+            if self.strict_fetch:
+                raise
             logger.warning(
-                f"Failed to extract text from HTML with " f"placeholders: {e}"
+                "Failed to extract email HTML: %s", type(e).__name__
             )
             return ""
 
@@ -787,8 +840,14 @@ class EmailFlankerParser:
                 return extracted_text.strip()
             else:
                 return text_content
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
-            logger.warning(f"Failed to extract text from HTML: {e}")
+            if self.strict_fetch:
+                raise
+            logger.warning(
+                "Failed to extract email HTML: %s", type(e).__name__
+            )
             return text_content
 
     def _normalize_text(self, text: str) -> str:
@@ -955,6 +1014,8 @@ class EmailFlankerParser:
                 f"Unidentified image format for "
                 f"{filename or 'unknown'}: {e}"
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             # Unexpected error reading image, log but consider it valid
             # (might be a valid image in unsupported format)
@@ -1161,11 +1222,17 @@ class EmailFlankerParser:
                             f"attachment: {filename}"
                         )
                     else:
+                        if self.strict_fetch:
+                            raise ValueError("Email attachment was not saved")
                         logger.warning(
                             f"Failed to save attachment: {filename}"
                         )
 
+                except SoftTimeLimitExceeded:
+                    raise
                 except Exception as e:
+                    if self.strict_fetch:
+                        raise
                     logger.error(f"Error processing attachment: {e}")
                     continue
 
@@ -1241,6 +1308,10 @@ class EmailFlankerParser:
                 "is_image": is_image,
             }
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
+            if self.strict_fetch:
+                raise
             logger.error(f'Error saving attachment "{filename}": {e}')
             return None

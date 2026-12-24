@@ -7,14 +7,17 @@ File: devify/threadline/tasks/email_fetch.py
 """
 
 import logging
+import time
 
 from agentcore_task.adapters.django import prevent_duplicate_task
+from billiard.exceptions import SoftTimeLimitExceeded
 from celery import shared_task
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from threadline.models import EmailMailbox, EmailMessage
+from threadline.services.imap_sync import MAILBOX_BUDGET_SECONDS, sync_mailbox
 from threadline.services.processing_control import is_processing_paused
 from threadline.services.space_email import email_ai_allowed
 from threadline.tasks.email_merge import process_email_merge
@@ -22,6 +25,7 @@ from threadline.utils.email import (
     EmailProcessor,
     EmailSaveService,
 )
+from threadline.utils.email.clients.imap import IMAPSyncError
 from threadline.utils.task_tracer import TaskTracer
 
 logger = logging.getLogger(__name__)
@@ -38,7 +42,7 @@ def fetchable_mailboxes():
         EmailMailbox.objects.filter(enabled=True)
         .filter(Q(user__is_active=True) | Q(space__kind="team"))
         .select_related("user", "space", "created_by")
-        .order_by("user_id", "id")
+        .order_by(F("last_fetched_at").asc(nulls_first=True), "id")
     )
 
 
@@ -78,9 +82,7 @@ def _queue_merge_for_saved_email(email_msg: EmailMessage) -> None:
         return
 
     if not email_ai_allowed(email_msg):
-        logger.info(
-            "Skipping merge/AI for team-space email %s", email_msg.id
-        )
+        logger.info("Skipping merge/AI for team-space email %s", email_msg.id)
         return
 
     if is_processing_paused(email_msg.user_id):
@@ -120,7 +122,11 @@ def _record_mailbox_failure(mailbox, exc) -> None:
     leave the user guessing which one needs attention.
     """
     mailbox.last_fetched_at = timezone.now()
-    mailbox.last_error = str(exc)[:2000]
+    mailbox.last_error = (
+        str(exc)[:2000]
+        if isinstance(exc, (str, IMAPSyncError))
+        else type(exc).__name__
+    )
     mailbox.consecutive_failures = (mailbox.consecutive_failures or 0) + 1
     mailbox.save(
         update_fields=[
@@ -130,6 +136,12 @@ def _record_mailbox_failure(mailbox, exc) -> None:
             "updated_at",
         ]
     )
+
+
+def _record_mailbox_partial(mailbox):
+    # A bounded batch made progress, but has not completed the search.
+    mailbox.last_fetched_at = timezone.now()
+    mailbox.save(update_fields=["last_fetched_at", "updated_at"])
 
 
 @shared_task
@@ -153,6 +165,7 @@ def imap_email_fetch():
     processed_count = 0
     error_count = 0
     emails_processed = 0
+    partial_count = 0
     email_ids = []
 
     try:
@@ -167,9 +180,18 @@ def imap_email_fetch():
         # Every enabled mailbox is polled, whatever else the user has
         # configured. Mailboxes and the virtual address are parallel
         # channels now, not alternatives.
-        mailboxes = fetchable_mailboxes()
+        mailboxes = list(fetchable_mailboxes())
+        soft_limit = settings.CELERY_TASK_ANNOTATIONS[
+            "threadline.tasks.email_fetch.imap_email_fetch"
+        ]["soft_time_limit"]
+        deadline = time.monotonic() + max(
+            1, soft_limit - MAILBOX_BUDGET_SECONDS - 5
+        )
 
-        for mailbox in mailboxes:
+        for index, mailbox in enumerate(mailboxes):
+            if time.monotonic() >= deadline:
+                partial_count += len(mailboxes) - index
+                break
             owner = resolve_mailbox_owner(mailbox)
             if owner is None:
                 logger.warning(
@@ -199,27 +221,52 @@ def imap_email_fetch():
                 emails_processed += result.get("emails_processed", 0)
                 email_ids.extend(result.get("email_ids", []))
 
-                _record_mailbox_success(mailbox)
+                status = result.get("status")
+                if status == "completed":
+                    _record_mailbox_success(mailbox)
+                    tracer.append_task(
+                        "USER_SUCCESS",
+                        f"{user_display} processing completed: {result}",
+                    )
+                elif status == "partial_failure":
+                    partial_count += 1
+                    error_count += 1
+                    _record_mailbox_failure(
+                        mailbox, "IMAP messages pending retry"
+                    )
+                    tracer.append_task(
+                        "USER_PARTIAL", "IMAP messages pending retry", result
+                    )
+                    logger.warning("IMAP mailbox has messages pending retry")
+                else:
+                    partial_count += 1
+                    _record_mailbox_partial(mailbox)
+                    tracer.append_task(
+                        "USER_PARTIAL", "IMAP sync pending", result
+                    )
 
-                tracer.append_task(
-                    "USER_SUCCESS",
-                    f"{user_display} processing completed: {result}",
-                )
-
+            except SoftTimeLimitExceeded:
+                _record_mailbox_failure(mailbox, "IMAP task timed out")
+                raise
             except Exception as exc:
                 error_count += 1
                 _record_mailbox_failure(mailbox, exc)
                 tracer.append_task(
                     "USER_ERROR",
-                    f"User {user_display} processing failed: {str(exc)}",
+                    f"Mailbox sync failed: {type(exc).__name__}",
                     {"level": "ERROR"},
                 )
-                logger.error(
-                    f"{context} Failed to process user {user_display}: {exc}"
+                logger.warning(
+                    "IMAP mailbox sync failed: %s", type(exc).__name__
                 )
 
+        status = (
+            "partial_failure"
+            if error_count
+            else ("partial" if partial_count else "completed")
+        )
         message = (
-            f"IMAP email fetch completed: {processed_count} users, "
+            f"IMAP email fetch {status}: {processed_count} users, "
             f"{error_count} errors"
         )
         tracer.append_task(
@@ -231,14 +278,17 @@ def imap_email_fetch():
                 "error_count": error_count,
             },
         )
-        tracer.complete_task(
-            {
-                "processed_users": processed_count,
-                "emails_processed": emails_processed,
-                "error_count": error_count,
-                "status": "completed",
-            }
-        )
+        details = {
+            "processed_users": processed_count,
+            "emails_processed": emails_processed,
+            "error_count": error_count,
+            "status": status,
+            "partial_count": partial_count,
+        }
+        if error_count:
+            tracer.fail_task(details, "IMAP mailbox synchronization failed")
+        else:
+            tracer.complete_task(details)
         logger.info(f"{context} {message}")
 
         return {
@@ -246,11 +296,11 @@ def imap_email_fetch():
             "emails_processed": emails_processed,
             "email_ids": email_ids,
             "error_count": error_count,
-            "status": "completed",
+            "status": status,
+            "partial_count": partial_count,
         }
 
     except Exception as exc:
-        logger.error(f"{context} IMAP email fetch failed: {exc}")
         tracer.fail_task(
             {
                 "processed_users": processed_count,
@@ -258,7 +308,7 @@ def imap_email_fetch():
                 "error_count": error_count,
                 "status": "failed",
             },
-            str(exc),
+            type(exc).__name__,
         )
         raise
 
@@ -438,6 +488,15 @@ def fetch_user_imap_emails(
         )
 
         save_service = EmailSaveService()
+        if mailbox is not None:
+            return sync_mailbox(
+                mailbox,
+                user_id,
+                processor,
+                save_service,
+                _queue_merge_for_saved_email,
+            )
+
         processed_count = 0
         error_count = 0
         email_ids = []
@@ -458,6 +517,8 @@ def fetch_user_imap_emails(
                 processed_count += 1
                 email_ids.append(email_msg.id)
                 _queue_merge_for_saved_email(email_msg)
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as exc:
                 error_count += 1
                 logger.error(
@@ -478,6 +539,8 @@ def fetch_user_imap_emails(
         )
         return result
 
-    except Exception as exc:
-        logger.error(f"{context} IMAP fetch failed for {user_display}: {exc}")
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        # Report once at the mailbox task boundary, without protocol data.
         raise

@@ -9,6 +9,75 @@ monitoring without any code changes.
 import os
 from urllib.parse import urlsplit
 
+_IMAP_TASK = "threadline.tasks.email_fetch.imap_email_fetch"
+
+
+def sanitize_imap_event(event):
+    """Keep IMAP alerts diagnostic without sending private mail or credentials.
+
+    Sentry can collect frame locals and log breadcrumbs even when the task
+    itself emits a sanitized error. Use Celery's task identifier (and the
+    stable task-tracer message) to restrict this behavior to IMAP sync.
+    """
+    extra = event.get("extra") or {}
+    job = extra.get("celery-job") or {}
+    logentry = event.get("logentry") or {}
+    message = logentry.get("message") or event.get("message") or ""
+    if (
+        job.get("task_name") != _IMAP_TASK
+        and event.get("transaction") != _IMAP_TASK
+        and not (
+            isinstance(message, str)
+            and message.startswith("IMAP email fetch task failed:")
+        )
+    ):
+        return event
+
+    values = (event.get("exception") or {}).get("values") or []
+    timeout = any(
+        entry.get("type") == "SoftTimeLimitExceeded" for entry in values
+    ) or "SoftTimeLimitExceeded" in str(logentry.get("params", ""))
+    kind = "timeout" if timeout else "failure"
+    safe = {
+        key: event[key]
+        for key in (
+            "event_id", "timestamp", "level", "platform", "release",
+            "environment", "dist", "sdk",
+        )
+        if key in event
+    }
+    safe.update({
+        "transaction": _IMAP_TASK,
+        "fingerprint": ["imap-email-fetch", kind],
+        "logentry": {"message": "IMAP mailbox synchronization " + kind},
+    })
+    task_id = (event.get("tags") or {}).get("celery_task_id")
+    if task_id:
+        safe["tags"] = {"celery_task_id": task_id}
+
+    # Retain source locations and exception types, never values or locals.
+    exceptions = []
+    for entry in values:
+        name = entry.get("type", "IMAPSyncError")
+        item = {"type": name, "value": name}
+        frames = (entry.get("stacktrace") or {}).get("frames") or []
+        if frames:
+            item["stacktrace"] = {"frames": [
+                {
+                    key: frame[key]
+                    for key in (
+                        "filename", "function", "module", "lineno", "in_app"
+                    )
+                    if key in frame
+                }
+                for frame in frames
+            ]}
+        exceptions.append(item)
+    if exceptions:
+        safe["exception"] = {"values": exceptions}
+    return safe
+
+
 _DSN = os.getenv("SENTRY_DSN", "").strip()
 
 if _DSN:
@@ -72,7 +141,7 @@ if _DSN:
                 )
                 if code in _MYSQL_STARTUP_ERROR_CODES:
                     return None
-        return event
+        return sanitize_imap_event(event)
 
     sentry_sdk.init(
         dsn=_DSN,

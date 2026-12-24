@@ -1279,6 +1279,29 @@ class EmailMailbox(models.Model):
         return subject_terms(self.user)
 
 
+class IMAPSyncReceipt(models.Model):
+    """Durable progress for one source, UID epoch and filter scope."""
+
+    mailbox = models.ForeignKey(EmailMailbox, on_delete=models.CASCADE)
+    scope = models.CharField(max_length=64)
+    uid = models.PositiveBigIntegerField()
+    completed = models.BooleanField(default=False)
+    # Keep the ID even if the local email is removed so a matching UID can
+    # be recovered, instead of confusing it with a filtered message.
+    message_pk = models.PositiveBigIntegerField(null=True, blank=True)
+    delete_pending = models.BooleanField(default=False)
+    attempts = models.PositiveIntegerField(default=0)
+    retry_at = models.FloatField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mailbox", "scope", "uid"],
+                name="threadline_imap_receipt_uid",
+            )
+        ]
+
+
 class EmailMailboxShare(models.Model):
     """One visibility grant from a mailbox source to a space.
 

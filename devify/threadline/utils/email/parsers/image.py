@@ -12,6 +12,7 @@ image reference formats in email content.
 """
 
 import logging
+from billiard.exceptions import SoftTimeLimitExceeded
 import os
 import re
 from typing import Dict, List, Optional, Tuple
@@ -207,6 +208,8 @@ class EmailImageProcessor:
                     logger.info("Successfully processed images with HTML "
                                "positioning")
                     return result
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as e:
                 logger.warning(f"HTML processing failed: {e}, "
                                f"falling back to text processing")
@@ -249,6 +252,8 @@ class EmailImageProcessor:
                 # No HTML-based positions found, fall back to text processing
                 return None
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"HTML processing failed: {e}")
             return None

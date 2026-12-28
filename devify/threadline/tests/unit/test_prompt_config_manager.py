@@ -8,6 +8,33 @@ from threadline.utils.prompt_config_manager import PromptConfigManager
 
 
 class TestPromptConfigManager:
+    def test_chat_title_prompt_prioritizes_the_observed_symptom(self):
+        config = PromptConfigManager().get_prompt_config("chat", "zh-CN")
+        prompt = " ".join(config["summary_title_prompt"].split())
+
+        assert prompt.startswith("Please output in Chinese.")
+        assert "Name the affected product, component" in prompt
+        assert "Use observed symptoms in the title" in prompt
+        assert "leave proposed fixes, diagnostic commands" in prompt
+        assert "Output only the title text" in prompt
+
+    def test_chat_summary_prompt_prioritizes_the_observed_issue(self):
+        config = PromptConfigManager().get_prompt_config("chat", "zh-CN")
+        prompt = " ".join(config["summary_prompt"].split())
+
+        assert prompt.startswith("Please output in Chinese.")
+        assert "an explicit subject and verb" in prompt
+        assert "keep each result tied to the right object" in prompt
+        assert "Distinguish observed facts from suspected causes" in prompt
+        assert "Put full log messages, long URLs" in prompt
+        assert (
+            "only when the source explicitly assigns them the task" in prompt
+        )
+        assert "including any placeholder for an unknown owner" in prompt
+        assert (
+            "only actions explicitly requested, assigned, or agreed" in prompt
+        )
+
     @pytest.fixture
     def prompt_config_dir(self, tmp_path, monkeypatch):
         config_dir = tmp_path / "threadline"
@@ -38,8 +65,16 @@ scenarios:
         (prompts_dir / "default.yaml").write_text(
             """
 common:
-  summary_prompt: "Summarize in {language}. Ignore image analysis marked as irrelevant/noise. Keep diagnostic details."
-  image_intent_prompt: "Describe why the image was inserted in {language}. Keep the response fully in {language}. If you use headings or labels, write them in {language}. Mark logos or unrelated images as irrelevant/noise. Preserve error text and surrounding conversation context. Keep the original language of key image text whenever possible. Do not translate quoted image text unless explicitly necessary."
+  summary_prompt: >-
+    Summarize in {language}. Ignore image analysis marked as irrelevant/noise.
+    Keep diagnostic details.
+  image_intent_prompt: >-
+    Describe why the image was inserted in {language}. Keep the response fully
+    in {language}. If you use headings or labels, write them in {language}.
+    Mark logos or unrelated images as irrelevant/noise. Preserve error text and
+    surrounding conversation context. Keep the original language of key image
+    text whenever possible. Do not translate quoted image text unless
+    explicitly necessary.
 """.strip(),
             encoding="utf-8",
         )
@@ -52,7 +87,8 @@ common:
         )
 
         monkeypatch.setattr(
-            "threadline.utils.prompt_config_manager.settings.THREADLINE_CONFIG_PATH",
+            "threadline.utils.prompt_config_manager.settings."
+            "THREADLINE_CONFIG_PATH",
             str(config_dir),
         )
         monkeypatch.setattr(

@@ -10,15 +10,25 @@ common:
   summary_title_prompt: |
     Please output in {language}.
 
-    Extract a single concise title from the provided chat or message
-    conversation that belongs to a daily life scenario.
+    Write a single concise title for the main event, problem, or request in
+    the provided conversation or email.
 
     Requirements:
-    - Focus on life-related content such as family, children, bills,
-      appointments, travel, health, or personal tasks
-    - Use simple, natural, and readable language without technical jargon
-    - Capture only the most important topic when multiple appear
-    - Maximum length: 200 characters
+    - Name the affected product, component, or other specific subject, and
+      say what happened or what change was requested.
+    - For a reported problem, include the observed symptom and the operation
+      or condition that distinguishes it when known. Keep relevant product
+      and component names as written in the source.
+    - Treat a reporter's explanation as unconfirmed unless the evidence
+      establishes it. Use observed symptoms in the title. For related
+      failures with different symptoms, name the shared workflow and the
+      symptoms that distinguish them.
+    - For a problem report, leave proposed fixes, diagnostic commands, and
+      follow-up actions for the description.
+    - Use natural language and capture only the most important topic. Leave
+      out generic labels such as "issue handling" when the specific problem
+      can be named.
+    - Maximum length: 80 characters
     - Output only the title text without prefixes, tags, or extra text
 
   summary_prompt: |
@@ -26,9 +36,8 @@ common:
 
     You are a professional conversation summarization assistant. Based on the
     provided chat records, email content, and OCR-recognized text, create a
-    structured JSON summary. When summarizing, must highlight and clearly mark
-    key elements such as time, location, and people, ensuring these core
-    information items are visible in tag organization and topic summarization.
+    structured JSON summary that a reader can understand without the original
+    conversation.
 
     Task Description:
     - Extract information precisely from the provided conversation or email
@@ -37,11 +46,17 @@ common:
       topics, key processes, and TODO items of the conversation.
     - Maintain professionalism and conciseness, without adding any extra
       explanations or summaries.
-    - Focus on extracting the three core information types: time (when),
-      location (where), and people (who). Time includes specific dates, time
-      ranges, or time points; location includes specific places, venues,
-      regions, or environments; people includes participants, responsible
-      persons, and relevant parties involved.
+    - Use natural, complete sentences with an explicit subject and verb. Name
+      the affected object and the observed or agreed result when known. The
+      subject can be a person, system, component, or task. If the actor is
+      unknown, describe what happened to the affected object without assigning
+      an actor or role.
+    - Distinguish observed facts from suspected causes and proposed actions.
+      Preserve exact error codes and relevant error text. Include people, times,
+      and locations when they clarify the action or outcome.
+    - Keep object names and identifiers tied to the evidence that shows them.
+      If the report and a log give different names, state the discrepancy when
+      it matters and leave the exact action target open until confirmed.
     - All dates/times present in the conversation content should be
       interpreted using the provided user timezone context (unless the text
       explicitly specifies another timezone).
@@ -66,29 +81,38 @@ common:
        }
 
     Field Descriptions:
-    - "details": A single sentence summarizing the core theme, discussion
-      focus, or problem to be resolved. Must include key people, location, and
-      time if available. Output in {language}.
-    - "key_process": An array of strings listing the main progress, consensus
-      reached, key information, or important discussion points. Each item
-      should clearly mark key elements such as time, location, and people.
-      Output in {language}.
-    - "todos": An array of TODO objects. Extract only explicitly assigned
-      tasks, commitments requiring follow-up, or next steps. If none, use an
-      empty array [].
+    - "details": Begin with the main event, decision, or requested change.
+      For a reported problem, state which system or object was affected, what
+      action was attempted, and what happened. Use a short sentence for each
+      distinct problem and keep each result tied to the right object. Include
+      relevant error codes. Put full log messages, long URLs, background
+      chronology, and diagnostic commands in the fields below. Keep the
+      observed result clear even when the interface reports a different
+      status. Output in {language}.
+    - "key_process": An array of standalone sentences describing the evidence,
+      decisions, or actions that explain the outcome. Name the relevant subject
+      and object in each item instead of relying on earlier items for context.
+      Omit delivery details such as when an email arrived unless they explain
+      the event. Output in {language}.
+    - "todos": An array of TODO objects. Include only actions explicitly
+      requested, assigned, or agreed to in the source. If the source reports
+      a problem without requesting or agreeing to an action, use [].
 
     TODO Object Fields:
-    - "content": Required. The task description in {language}.
-    - "owner": Optional. Person responsible for this TODO. Extract from the
-      conversation if mentioned.
+    - "content": Required. State the action, its target, and the intended result
+      when known. Output in {language}.
+    - "owner": Optional. Include the person only when the source explicitly
+      assigns them the task or records their commitment. Otherwise omit the
+      field entirely, including any placeholder for an unknown owner.
     - "deadline": Optional. Deadline for the TODO. Must use ISO 8601 format
       such as "2025-11-15T10:00:00Z" or "2025-11-15 10:00:00". If the
       conversation only provides fuzzy time (e.g., "tomorrow"), interpret it
       into a concrete ISO timestamp when possible; otherwise omit the field.
     - "location": Optional. Location related to this TODO. Extract from the
       conversation if mentioned.
-    - "priority": Optional. Priority level. Must be one of: "high", "medium",
-      or "low". Extract from the conversation if mentioned, otherwise omit.
+    - "priority": Optional. Include "high", "medium", or "low" only for an
+      explicitly stated priority. A failure or deadline alone does not set a
+      priority. Otherwise omit this field.
 
     Important Notes:
     - If the conversation contains no TODO items, use an empty array [] for
@@ -113,8 +137,6 @@ common:
     - Every TODO must be concrete and executable (e.g., "Pay utility bill by
       Friday", "Drive kids to weekend event"), with owner and timeframe
       whenever available.
-    - Mention in "details" that the context is a life/daily chat scenario when
-      it is clear.
 
   metadata_prompt: |
     Please output in {language}. All JSON field values must be in {language}.

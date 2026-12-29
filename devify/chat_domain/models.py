@@ -64,6 +64,10 @@ class Conversation(models.Model):
         ]
         indexes = [
             models.Index(fields=("space", "last_message_at", "id")),
+            models.Index(
+                fields=("space", "platform", "source_conversation_id"),
+                name="chat_conv_source_lookup",
+            ),
         ]
 
     def __str__(self):

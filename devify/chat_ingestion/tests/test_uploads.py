@@ -735,3 +735,125 @@ def test_retry_dispatches_processing_batch_and_worker_completes(settings):
     assert result["status"] == UploadBatch.Status.COMPLETED
     assert batch.status == UploadBatch.Status.COMPLETED
     assert batch.message_count == 2
+
+
+def test_scheduled_admission_backpressure_preserves_existing_work(settings):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    settings.CHAT_UPLOAD_PENDING_PER_USER = 2
+    settings.CHAT_UPLOAD_PENDING_PER_SPACE = 4
+    owner = User.objects.create_user(username="admission-owner")
+    other = User.objects.create_user(username="admission-other")
+    space = make_team(owner, slug="admission-team")
+    second_space = make_team(owner, slug="admission-other-team")
+    SpaceMembership.objects.create(
+        space=space, user=other, role=SpaceMembership.Role.USER
+    )
+    client = auth_client(owner)
+    other_client = auth_client(other)
+
+    def submit(key, api_client=client, target=space, trigger="scheduled"):
+        return api_client.post(
+            create_url(target),
+            {**payload(key), "trigger": trigger},
+            format="json",
+        )
+
+    first = submit("first")
+    second = submit("second")
+    assert first.status_code == 201
+    assert second.status_code == 201
+    blocked = submit("blocked")
+    assert blocked.status_code == 429
+    assert blocked["Retry-After"] == "30"
+    assert blocked.data["code"] == "UPLOAD_BACKLOG"
+    assert not UploadBatch.objects.filter(idempotency_key="blocked").exists()
+    retry = submit("first")
+    assert retry.status_code == 200
+    assert retry.data["data"]["id"] == first.data["data"]["id"]
+    assert submit("small-user", api_client=other_client).status_code == 201
+    assert submit("other-space", target=second_space).status_code == 201
+    assert submit("manual", trigger="manual").status_code == 201
+
+    UploadBatch.objects.filter(idempotency_key="first", space=space).update(
+        status=UploadBatch.Status.COMPLETED
+    )
+    UploadBatch.objects.filter(idempotency_key="second", space=space).update(
+        updated_at=timezone.now() - timedelta(hours=1)
+    )
+    assert submit("after-space-freed").status_code == 201
+
+
+def test_scheduled_admission_space_limit_is_independent_of_user(settings):
+    settings.CHAT_UPLOAD_PENDING_PER_USER = 5
+    settings.CHAT_UPLOAD_PENDING_PER_SPACE = 1
+    owner = User.objects.create_user(username="space-admission-owner")
+    other = User.objects.create_user(username="space-admission-other")
+    space = make_team(owner, slug="space-admission-team")
+    SpaceMembership.objects.create(
+        space=space, user=other, role=SpaceMembership.Role.USER
+    )
+    first = auth_client(owner).post(
+        create_url(space),
+        {**payload("reserved"), "trigger": "scheduled"},
+        format="json",
+    )
+    assert first.status_code == 201
+    blocked = auth_client(other).post(
+        create_url(space),
+        {**payload("busy"), "trigger": "scheduled"},
+        format="json",
+    )
+    assert blocked.status_code == 429
+    assert blocked["Retry-After"] == "30"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_scheduled_admission_is_atomic_under_concurrent_requests(settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import close_old_connections
+
+    from spaces.services import get_space_quota
+
+    settings.CHAT_UPLOAD_PENDING_PER_USER = 1
+    settings.CHAT_UPLOAD_PENDING_PER_SPACE = 3
+    owner = User.objects.create_user(username="concurrent-admission-owner")
+    other = User.objects.create_user(username="concurrent-admission-other")
+    space = make_team(owner, slug="concurrent-admission-team")
+    SpaceMembership.objects.create(
+        space=space, user=other, role=SpaceMembership.Role.USER
+    )
+    get_space_quota(space)
+
+    def parallel(requests):
+        gate = Barrier(len(requests))
+
+        def submit(item):
+            user, key = item
+            close_old_connections()
+            try:
+                client = auth_client(user)
+                gate.wait(timeout=10)
+                return client.post(
+                    create_url(space),
+                    {**payload(key), "trigger": "scheduled"},
+                    format="json",
+                )
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            return list(pool.map(submit, requests))
+
+    initial = parallel([(owner, "same"), (owner, "same")])
+    assert sorted(r.status_code for r in initial) == [200, 201]
+    assert initial[0].data["data"]["id"] == initial[1].data["data"]["id"]
+    blocked = parallel(
+        [(owner, "large-2"), (owner, "large-3"), (other, "small")]
+    )
+    assert [r.status_code for r in blocked] == [429, 429, 201]
+    assert UploadBatch.objects.filter(space=space).count() == 2

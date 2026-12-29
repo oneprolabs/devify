@@ -11,7 +11,11 @@ from spaces.views.configuration import (
     SpaceWorkflowConfigAPIView,
 )
 from spaces.views.desktop_backup import (
+    DesktopBackupCapabilitiesAPIView,
+    DesktopBackupCommitAPIView,
     DesktopBackupConfigAPIView,
+    DesktopBackupPartAPIView,
+    DesktopBackupUploadAPIView,
     DesktopConversationLookupAPIView,
     DesktopMessageKeysAPIView,
 )
@@ -48,6 +52,10 @@ __all__ = [
     "SpaceAuditLogListAPIView",
     "SpaceQuotaAPIView",
     "DesktopBackupConfigAPIView",
+    "DesktopBackupCapabilitiesAPIView",
+    "DesktopBackupUploadAPIView",
+    "DesktopBackupPartAPIView",
+    "DesktopBackupCommitAPIView",
     "DesktopConversationLookupAPIView",
     "DesktopMessageKeysAPIView",
 ]

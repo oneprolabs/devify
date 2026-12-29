@@ -262,7 +262,10 @@ def test_whatsapp_lookup_uses_conversation_keys_and_scoped_aliases(fixture):
                 {
                     "username": "test-chat",
                     "keys": [
-                        "srv:correct", "srv:wechat", "local:own", "local:other"
+                        "srv:correct",
+                        "srv:wechat",
+                        "local:own",
+                        "local:other",
                     ],
                 }
             ],
@@ -272,3 +275,428 @@ def test_whatsapp_lookup_uses_conversation_keys_and_scoped_aliases(fixture):
     assert response.status_code == 200, response.data
     rows = response.data["data"]["list"][0]["keys"]
     assert {row["message_key"] for row in rows} == {"srv:correct", "local:own"}
+
+
+def _wire(value):
+    import json
+
+    return json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
+
+
+def _staged(
+    fixture, sessions, *, mutation="staged", base=0, revision=1, chunk=10000
+):
+    import hashlib
+
+    _, space, initial = fixture
+    header = copy.deepcopy(initial)
+    header.update(mutation_id=mutation, local_revision=revision)
+    header["payload"].pop("usernames")
+    header["payload"].pop("initial_ranges")
+    header_wire = _wire(header)
+    digest = hashlib.sha256((header_wire + "\n").encode())
+    parts = []
+    for start in range(0, len(sessions), chunk):
+        entries = sessions[start : start + chunk]
+        part_hash = hashlib.sha256(_wire(entries).encode()).hexdigest()
+        digest.update(part_hash.encode())
+        parts.append(_wire({"sessions": entries, "sha256": part_hash}))
+    query = "?device_id=desktop&platform=wechat&source_account_id=local-source"
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    upload_path = f"{url}/uploads/{mutation}"
+    manifest = dict(
+        header_json=header_wire,
+        base_revision=base,
+        parts=len(parts),
+        sha256=digest.hexdigest(),
+    )
+    return upload_path, query, manifest, parts
+
+
+def _ok(response):
+    assert response.status_code == 200, response.data
+    return response.data["data"]
+
+
+def _part(client, path, query, index, body):
+    return client.put(
+        f"{path}/parts/{index}{query}",
+        body.encode(),
+        content_type="application/json",
+    )
+
+
+@pytest.mark.parametrize("count", [999, 1000, 1001, 5000, 10000])
+def test_negotiated_inline_selections(fixture, count):
+    client, space, payload = fixture
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    query = dict(device_id="desktop", **payload["target"])
+    caps = _ok(client.get(url + "/capabilities", query))
+    assert caps["config_revision"] == 0 and caps["unlimited_usernames"]
+    payload["base_revision"] = caps["config_revision"]
+    payload["payload"]["usernames"] = [f"chat-{i}" for i in range(count)]
+    payload["payload"]["initial_ranges"] = {}
+    receipt = _ok(client.put(url, payload, format="json"))
+    assert receipt["config_revision"] == 1
+    assert DesktopBackupConfig.objects.get().completed == payload["payload"]
+
+
+def test_staged_30000_exact_ranges_and_legacy_protection(fixture):
+    from spaces.models import DesktopConfigPart, DesktopConfigUpload
+
+    client, space, payload = fixture
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    previous = _ok(client.put(url, payload, format="json"))
+    sessions = [
+        dict(
+            username=f"chat-{i:05d}-" + '引"\\' * 15,
+            range=dict(since=i, until=i + 100),
+        )
+        for i in range(30000)
+    ]
+    path, query, manifest, parts = _staged(
+        fixture, sessions, base=1, revision=2, chunk=12000
+    )
+    assert sum(len(p.encode()) for p in parts) > 2 * 1024 * 1024
+    assert all(len(p.encode()) < 2 * 1024 * 1024 for p in parts)
+    assert max(len(p.encode()) for p in parts) > 1024 * 1024
+    oversized = copy.deepcopy(payload)
+    oversized.update(
+        mutation_id="too-large", local_revision=2, base_revision=1
+    )
+    oversized["payload"]["usernames"] = [s["username"] for s in sessions]
+    oversized["payload"]["initial_ranges"] = {
+        s["username"]: s["range"] for s in sessions
+    }
+    assert client.put(url, oversized, format="json").status_code == 413
+    assert (
+        _ok(client.put(path + query, manifest, format="json"))["received"]
+        == {}
+    )
+    for index in reversed(range(len(parts))):
+        ack = _ok(_part(client, path, query, index, parts[index]))
+        assert ack == _ok(_part(client, path, query, index, parts[index]))
+        assert DesktopBackupConfig.objects.get().completed["usernames"] == [
+            "chat"
+        ]
+    assert len(_ok(client.get(path + query))["received"]) == len(parts)
+    receipt = _ok(
+        client.post(
+            path + "/commit" + query,
+            {"sha256": manifest["sha256"]},
+            format="json",
+        )
+    )
+    assert receipt["config_revision"] == 2
+    assert receipt["sha256"] == manifest["sha256"]
+    row = DesktopBackupConfig.objects.get()
+    assert row.completed["usernames"] == [s["username"] for s in sessions]
+    assert (
+        row.completed["initial_ranges"]
+        == oversized["payload"]["initial_ranges"]
+    )
+    assert _ok(client.get(path + query)) == receipt
+    assert (
+        _ok(
+            client.post(
+                path + "/commit" + query,
+                {"sha256": manifest["sha256"]},
+                format="json",
+            )
+        )
+        == receipt
+    )
+    assert (
+        not DesktopConfigUpload.objects.exists()
+        and not DesktopConfigPart.objects.exists()
+    )
+    legacy = copy.deepcopy(payload)
+    legacy.update(mutation_id="legacy-high", local_revision=999)
+    assert (
+        client.put(url, legacy, format="json").data["code"]
+        == "VERSION_CONFLICT"
+    )
+    payload["base_revision"] = 0
+    assert _ok(client.put(url, payload, format="json")) == previous
+    legacy.update(
+        mutation_id="negotiated-shrink", local_revision=3, base_revision=2
+    )
+    assert _ok(client.put(url, legacy, format="json"))["config_revision"] == 3
+    legacy.pop("base_revision")
+    legacy.update(mutation_id="legacy-after-shrink", local_revision=999)
+    assert (
+        client.put(url, legacy, format="json").data["code"]
+        == "VERSION_CONFLICT"
+    )
+    assert DesktopBackupConfig.objects.get().completed["usernames"] == ["chat"]
+    assert DesktopConfigReceipt.objects.count() == 3
+
+
+def test_stage_version_conflict_and_incomplete_parts(fixture):
+    client, space, payload = fixture
+    sessions = [
+        {"username": "a", "range": None},
+        {"username": "b", "range": None},
+    ]
+    path, query, manifest, parts = _staged(fixture, sessions, chunk=1)
+    _ok(client.put(path + query, manifest, format="json"))
+    _ok(_part(client, path, query, 1, parts[1]))
+    digest = {"sha256": manifest["sha256"]}
+    assert (
+        client.post(path + "/commit" + query, digest, format="json").data[
+            "code"
+        ]
+        == "PART_CONFLICT"
+    )
+    assert not DesktopBackupConfig.objects.exists()
+    _ok(_part(client, path, query, 0, parts[0]))
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    payload.update(base_revision=0)
+    _ok(client.put(url, payload, format="json"))
+    assert (
+        client.post(path + "/commit" + query, digest, format="json").data[
+            "code"
+        ]
+        == "VERSION_CONFLICT"
+    )
+    assert DesktopBackupConfig.objects.get().completed["usernames"] == ["chat"]
+
+
+def test_stage_scope_validation_digest_duplicates_expiry_and_cancel(fixture):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from spaces.models import DesktopConfigUpload
+    from spaces.services.desktop_config_staging import purge_expired_uploads
+
+    client, space, _ = fixture
+    path, query, manifest, parts = _staged(
+        fixture, [{"username": "same", "range": None}] * 2, chunk=1
+    )
+    _ok(client.put(path + query, manifest, format="json"))
+    assert (
+        client.get(path + query.replace("local-source", "foreign")).status_code
+        == 404
+    )
+    assert (
+        client.get(path + query.replace("desktop", "foreign")).status_code
+        == 403
+    )
+    bad = parts[0].replace("same", "bad")
+    assert _part(client, path, query, 0, bad).data["code"] == "PART_CONFLICT"
+    _ok(_part(client, path, query, 1, parts[1]))
+    _ok(_part(client, path, query, 0, parts[0]))
+    digest = {"sha256": manifest["sha256"]}
+    assert (
+        client.post(path + "/commit" + query, digest, format="json").data[
+            "code"
+        ]
+        == "PART_CONFLICT"
+    )
+    assert not DesktopBackupConfig.objects.exists()
+    assert _ok(client.delete(path + query))["cancelled"]
+    assert _ok(client.delete(path + query))["cancelled"]
+    assert client.get(path + query).data["code"] == "UPLOAD_EXPIRED"
+    assert (
+        client.put(path + query, manifest, format="json").data["code"]
+        == "UPLOAD_EXPIRED"
+    )
+    path, query, manifest, parts = _staged(
+        fixture, [{"username": "a", "range": None}], mutation="expired"
+    )
+    _ok(client.put(path + query, manifest, format="json"))
+    DesktopConfigUpload.objects.update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+    assert purge_expired_uploads() == 1
+    assert client.get(path + query).data["code"] == "UPLOAD_EXPIRED"
+
+
+def test_stage_reauthorizes_device_and_limits_abandoned_uploads(fixture):
+    from unittest.mock import patch
+
+    client, space, _ = fixture
+    path, query, manifest, parts = _staged(
+        fixture, [{"username": "a", "range": None}]
+    )
+    _ok(client.put(path + query, manifest, format="json"))
+    _ok(_part(client, path, query, 0, parts[0]))
+    with patch("spaces.services.desktop_config_staging.MAX_UPLOADS", 1):
+        path2, query2, manifest2, _ = _staged(
+            fixture, [{"username": "b", "range": None}], mutation="another"
+        )
+        assert (
+            client.put(path2 + query2, manifest2, format="json").status_code
+            == 413
+        )
+    DesktopDevice.objects.filter(user=space.owner, device_id="desktop").update(
+        status="revoked"
+    )
+    assert (
+        client.post(
+            path + "/commit" + query,
+            {"sha256": manifest["sha256"]},
+            format="json",
+        ).status_code
+        == 403
+    )
+    assert not DesktopBackupConfig.objects.exists()
+
+
+def test_preupgrade_receipt_recovers_without_reapplying(fixture):
+    from spaces.serializers.desktop_backup import SaveSerializer
+    from spaces.services.desktop_backup import payload_digest
+
+    client, space, payload = fixture
+    values = SaveSerializer(data=payload)
+    values.is_valid(raise_exception=True)
+    scope = dict(user=space.owner, space=space, device_id="desktop")
+    old_receipt = dict(
+        mutation_id=payload["mutation_id"],
+        local_revision=1,
+        target=payload["target"],
+        saved=True,
+    )
+    DesktopConfigReceipt.objects.create(
+        **scope,
+        mutation_id=payload["mutation_id"],
+        digest=payload_digest(values.validated_data),
+        result=old_receipt,
+    )
+    DesktopBackupConfig.objects.create(
+        **scope, target="wechat:local-source", completed=payload["payload"]
+    )
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    revised = copy.deepcopy(payload)
+    revised.update(mutation_id="updated", base_revision=0, local_revision=2)
+    revised["payload"]["enabled"] = False
+    assert _ok(client.put(url, revised, format="json"))["config_revision"] == 1
+    payload["base_revision"] = 0
+    assert _ok(client.put(url, payload, format="json")) == old_receipt
+    assert DesktopBackupConfig.objects.get().completed["enabled"] is False
+
+
+def test_exact_body_limit_and_512_byte_identifier(fixture):
+    client, space, _ = fixture
+    maximum = "x" * 512
+    path, query, manifest, parts = _staged(
+        fixture, [{"username": maximum, "range": None}]
+    )
+    _ok(client.put(path + query, manifest, format="json"))
+    body = parts[0] + " " * ((2 * 1024 * 1024) - len(parts[0].encode()))
+    assert _part(client, path, query, 0, body + " ").status_code == 413
+    _ok(_part(client, path, query, 0, body))
+    _ok(
+        client.post(
+            path + "/commit" + query,
+            {"sha256": manifest["sha256"]},
+            format="json",
+        )
+    )
+    assert DesktopBackupConfig.objects.get().completed["usernames"] == [
+        maximum
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_staged_commits_of_same_base_only_one_wins(fixture):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import close_old_connections
+
+    client, space, _ = fixture
+    tasks = []
+    for mutation in ("first", "second"):
+        path, query, manifest, parts = _staged(
+            fixture, [{"username": mutation, "range": None}], mutation=mutation
+        )
+        _ok(client.put(path + query, manifest, format="json"))
+        _ok(_part(client, path, query, 0, parts[0]))
+        tasks.append(
+            (path + "/commit" + query, {"sha256": manifest["sha256"]})
+        )
+    barrier = Barrier(2)
+
+    def commit(task):
+        close_old_connections()
+        try:
+            concurrent_client = APIClient()
+            concurrent_client.force_authenticate(user=space.owner)
+            barrier.wait(timeout=10)
+            return concurrent_client.post(*task, format="json")
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(commit, tasks))
+    assert sorted(result.status_code for result in results) == [200, 409]
+    assert (
+        next(r for r in results if r.status_code == 409).data["code"]
+        == "VERSION_CONFLICT"
+    )
+    assert DesktopBackupConfig.objects.get().config_revision == 1
+    assert DesktopConfigReceipt.objects.count() == 1
+
+
+def test_staging_cross_space_platform_and_user_do_not_leak(fixture):
+    from spaces.models import Space, SpaceMembership
+
+    client, space, _ = fixture
+    path, query, manifest, parts = _staged(
+        fixture, [{"username": "a", "range": None}]
+    )
+    _ok(client.put(path + query, manifest, format="json"))
+    _ok(_part(client, path, query, 0, parts[0]))
+    other_space = Space.objects.create(
+        owner=space.owner,
+        kind=Space.Kind.TEAM,
+        slug="isolation-other",
+        name="Isolation other",
+    )
+    SpaceMembership.objects.create(
+        space=other_space, user=space.owner, role=SpaceMembership.Role.OWNER
+    )
+    wrong_space = path.replace(str(space.pk), str(other_space.pk))
+    assert client.get(wrong_space + query).status_code == 404
+    assert _part(client, wrong_space, query, 0, parts[0]).status_code == 404
+    assert (
+        client.get(path + query.replace("wechat", "whatsapp")).status_code
+        == 404
+    )
+    other_user = User.objects.create_user(username="other-staging-user")
+    DesktopDevice.objects.create(
+        user=other_user, device_id="desktop", status="active"
+    )
+    SpaceMembership.objects.create(
+        space=other_space, user=other_user, role=SpaceMembership.Role.USER
+    )
+    other_client = APIClient()
+    other_client.force_authenticate(user=other_user)
+    assert other_client.get(path + query).status_code == 404
+    assert other_client.get(wrong_space + query).status_code == 404
+    assert not DesktopBackupConfig.objects.exists()
+    receipt = _ok(
+        client.post(
+            path + "/commit" + query,
+            {"sha256": manifest["sha256"]},
+            format="json",
+        )
+    )
+    assert receipt["config_revision"] == 1
+    assert DesktopBackupConfig.objects.get().completed["usernames"] == ["a"]
+
+
+def test_negotiated_empty_selection_stays_empty(fixture):
+    client, space, payload = fixture
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    payload["base_revision"] = 0
+    payload["payload"]["usernames"] = []
+    payload["payload"]["initial_ranges"] = {}
+    assert _ok(client.put(url, payload, format="json"))["config_revision"] == 1
+    row = DesktopBackupConfig.objects.get()
+    assert row.completed["usernames"] == []
+    assert row.completed["initial_ranges"] == {}

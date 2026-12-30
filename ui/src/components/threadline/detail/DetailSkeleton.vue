@@ -217,16 +217,14 @@
 
       <PanelCard :title="t('metadata.sectionTitle')" dense>
         <div class="flex flex-col gap-[9px]">
-          <div class="flex min-w-0 gap-3">
-            <span class="w-[52px] flex-none text-[calc(11.5px*var(--fs))] text-ink-3">
-              {{ t('chats.from') }}
-            </span>
-            <span class="truncate text-[calc(11.5px*var(--fs))] text-ink">{{ senderName }}</span>
+          <!-- The list does not carry verified provenance. Wait for detail
+               before labelling a compatibility address as a sender. -->
+          <div class="flex min-w-0 items-center gap-3">
+            <span class="h-2 w-[52px] flex-none rounded bg-chip"></span>
+            <span class="h-2 w-32 rounded bg-chip"></span>
           </div>
-          <div class="flex min-w-0 gap-3">
-            <span class="w-[52px] flex-none text-[calc(11.5px*var(--fs))] text-ink-3">
-              {{ t('chats.detail.receivedAt') }}
-            </span>
+          <div class="flex min-w-0 items-center gap-3">
+            <span class="h-2 w-[52px] flex-none rounded bg-chip"></span>
             <span class="font-mono text-[calc(11px*var(--fs))] text-ink">
               {{ receivedAt }}
             </span>
@@ -236,7 +234,9 @@
             :key="field.label"
             class="flex items-center gap-3"
           >
-            <span class="w-[52px] flex-none text-[calc(11.5px*var(--fs))] text-ink-3">
+            <span
+              class="w-[52px] flex-none text-[calc(11.5px*var(--fs))] text-ink-3"
+            >
               {{ t(field.label) }}
             </span>
             <span
@@ -276,7 +276,9 @@
               :class="delivery.status === 'failed' ? 'bg-bad' : 'bg-ok'"
             ></span>
             <span class="flex min-w-0 flex-1 flex-col gap-1">
-              <span class="truncate font-mono text-[calc(11.5px*var(--fs))] text-accent">
+              <span
+                class="truncate font-mono text-[calc(11.5px*var(--fs))] text-accent"
+              >
                 {{ relayDeliveryLabel(delivery) }}
               </span>
               <span class="h-[7px] w-[106px] rounded bg-line-soft"></span>
@@ -310,8 +312,9 @@ const preferences = usePreferencesStore()
 const { relayDeliveryLabel, relayDeliveryKey, getRelayDeliveries } =
   useRelayDeliveries()
 
-const { status, percent, title, senderName, mergedCount, tags } =
-  useChatRowFields(() => props.seed)
+const { status, percent, title, mergedCount, tags } = useChatRowFields(
+  () => props.seed
+)
 
 const deliveries = computed(() => getRelayDeliveries(props.seed))
 

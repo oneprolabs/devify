@@ -75,6 +75,10 @@ def should_route_to_invoices(
     workflow falls back to normal processing on the same charge - but it
     costs a wasted read, so the rule stays tight.
     """
+    # The share action explicitly requests conversation summarization,
+    # not invoice scanning, even if a filename contains an invoice keyword.
+    if hasattr(email, "wechat_share_receipt"):
+        return False
     user_config = user_config or get_user_config(email.user)
     if not user_config.enabled:
         return False

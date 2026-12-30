@@ -19,7 +19,6 @@ from .email_attachment import (
 )
 from .email_todo import EmailTodoListSerializer
 from .share_link import ThreadlineShareLinkSerializer
-from relay.models import RelayDelivery, RelayEvent
 
 
 class RetryFlowSerializerMixin:
@@ -598,7 +597,10 @@ class EmailMessageSerializer(
         """
         Return the latest relay deliveries for the threadline.
         """
-        return [_serialize_relay_delivery(item) for item in _get_relay_deliveries(obj)]
+        return [
+            _serialize_relay_delivery(item)
+            for item in _get_relay_deliveries(obj)
+        ]
 
     def get_is_canonical(self, obj):
         """
@@ -802,7 +804,10 @@ class EmailMessageListSerializer(
         """
         Return the latest relay deliveries for the threadline.
         """
-        return [_serialize_relay_delivery(item) for item in _get_relay_deliveries(obj)]
+        return [
+            _serialize_relay_delivery(item)
+            for item in _get_relay_deliveries(obj)
+        ]
 
     def get_is_canonical(self, obj):
         """
@@ -878,9 +883,21 @@ class EmailMessageListSerializer(
 
 
 class EmailMessageRetryFlowSerializer(EmailMessageSerializer):
-    """Public detail response contract including retry routing."""
+    """Public detail response contract including retry routing and origin."""
 
     include_retry_flow = True
+    source = serializers.SerializerMethodField()
+
+    class Meta(EmailMessageSerializer.Meta):
+        fields = [*EmailMessageSerializer.Meta.fields, "source"]
+
+    def get_source(self, obj):
+        # The sender/message ID are compatibility fields and may be imitated
+        # by ordinary email. Only a server-owned receipt establishes origin.
+        receipt = getattr(obj, "wechat_share_receipt", None)
+        if receipt is not None and receipt.user_id == obj.user_id:
+            return "wechat_share"
+        return "email"
 
 
 class EmailMessageListRetryFlowSerializer(EmailMessageListSerializer):

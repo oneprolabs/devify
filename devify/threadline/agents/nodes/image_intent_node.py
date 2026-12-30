@@ -53,12 +53,19 @@ class ImageIntentNode(BaseLangGraphNode):
         sections: list[str] = []
         if subject:
             sections.append(f"Subject: {subject}")
-        if sender:
-            sections.append(f"Sender: {sender}")
-        if recipients:
-            sections.append(f"Recipients: {recipients}")
-        if received_at:
-            sections.append(f"Received at: {received_at}")
+        if state.get("source") == "wechat_share":
+            sections.append(
+                "Source: user-confirmed WeChat share. Sender identities and "
+                "original message timestamps may be unknown; the image "
+                "belongs to the share, not a verified conversation line."
+            )
+        else:
+            if sender:
+                sections.append(f"Sender: {sender}")
+            if recipients:
+                sections.append(f"Recipients: {recipients}")
+            if received_at:
+                sections.append(f"Received at: {received_at}")
         if conversation_body:
             sections.append(f"Conversation body:\n{conversation_body}")
 
@@ -186,13 +193,15 @@ class ImageIntentNode(BaseLangGraphNode):
             attachments_to_process = image_attachments
             attachments_over_limit = []
 
-        total_images = max(1, len(attachments_to_process) or len(image_attachments))
+        total_images = max(
+            1, len(attachments_to_process) or len(image_attachments)
+        )
         self._record_progress_step(
             self.workflow_stage,
             "IMAGE_BATCH_START",
             (
-                f"Starting multimodal processing for {len(attachments_to_process)} "
-                "image attachment(s)"
+                "Starting multimodal processing for "
+                f"{len(attachments_to_process)} image attachment(s)"
             ),
             state=state,
             ratio=0.0,
@@ -382,6 +391,20 @@ class ImageIntentNode(BaseLangGraphNode):
             **state,
             "attachments": updated_attachments,
         }
+
+        if state.get("source") == "wechat_share" and any(
+            item.get("is_image")
+            and not (item.get("llm_content") or "").strip()
+            for item in updated_attachments
+        ):
+            # Email historically allows partial image processing. An explicit
+            # complete share must not silently produce a text-only summary if
+            # its image decoding/model/plan limit prevented analysis.
+            return add_node_error(
+                updated_state, self.node_name,
+                "WeChat share image analysis is incomplete. "
+                "Check image model access or plan limits and retry.",
+            )
 
         if failed_attachments:
             failed_files = ", ".join(

@@ -82,7 +82,8 @@ class SummaryNode(BaseLangGraphNode):
         return True
 
     def _process_todos(
-        self, todos: List[Dict[str, Any]], received_at: str
+        self, todos: List[Dict[str, Any]], received_at: str, *,
+        source: str = "email"
     ) -> List[Dict[str, Any]]:
         """
         Process TODO items: validate and process time information.
@@ -107,7 +108,10 @@ class SummaryNode(BaseLangGraphNode):
                     "Using current time as fallback."
                 )
 
-        if not base_time:
+        if source == "wechat_share":
+            # Import time is not evidence of when a task was discussed.
+            base_time = None
+        elif not base_time:
             base_time = timezone.now()
 
         for todo in todos:
@@ -130,7 +134,21 @@ class SummaryNode(BaseLangGraphNode):
 
             if deadline_str:
                 try:
-                    deadline_processed = date_parser.parse(deadline_str)
+                    if source == "wechat_share":
+                        # Only explicit complete dates are safe without a
+                        # per-message time. dateutil otherwise fills in today.
+                        from datetime import datetime
+                        first = date_parser.parse(
+                            deadline_str, default=datetime(1900, 1, 1)
+                        )
+                        second = date_parser.parse(
+                            deadline_str, default=datetime(2000, 6, 15)
+                        )
+                        if first.date() != second.date():
+                            raise ValueError("Incomplete deadline")
+                        deadline_processed = first
+                    else:
+                        deadline_processed = date_parser.parse(deadline_str)
                     logger.debug(
                         f"Parsed deadline '{deadline_str}' "
                         f"to {deadline_processed}"
@@ -218,7 +236,13 @@ class SummaryNode(BaseLangGraphNode):
 
         context_parts = [
             f"Subject: {subject}",
-            f"Received at: {state.get('received_at') or 'Unknown'}",
+            (
+                "Source: WeChat share. Original message times and authors "
+                "may be unknown. Do not use import or processing timestamp "
+                "as a chat message time or infer relative deadlines from it."
+                if state.get("source") == "wechat_share"
+                else f"Received at: {state.get('received_at') or 'Unknown'}"
+            ),
             f"Processing Timestamp (UTC): {current_utc_str}",
             f"User Timezone: {user_timezone}",
             (f"Processing Timestamp ({user_timezone}): " f"{local_time_str}"),
@@ -414,7 +438,8 @@ class SummaryNode(BaseLangGraphNode):
                     if raw_todos:
                         received_at = state.get("received_at", "")
                         processed_todos = self._process_todos(
-                            raw_todos, received_at
+                            raw_todos, received_at,
+                            source=state.get("source") or "email",
                         )
                         logger.info(
                             f"Processed {len(processed_todos)} TODO items"

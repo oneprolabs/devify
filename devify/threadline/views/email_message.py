@@ -785,7 +785,9 @@ class EmailMessageDetailAPIView(BaseAPIView):
         Get EmailMessage queryset with related objects
         """
         return (
-            EmailMessage.objects.select_related("user", "merged_into")
+            EmailMessage.objects.select_related(
+                "user", "merged_into", "wechat_share_receipt"
+            )
             .prefetch_related("merged_children")
             .prefetch_related("issues")
             .prefetch_related("relay_events")
@@ -822,9 +824,9 @@ class EmailMessageDetailAPIView(BaseAPIView):
         """
         try:
             message = self.get_object(uuid)
-            serializer = EmailMessageSerializer(
+            serializer = EmailMessageRetryFlowSerializer(
                 message,
-                context={"request": request, "include_retry_flow": True},
+                context={"request": request},
             )
 
             return Response(

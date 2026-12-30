@@ -132,6 +132,7 @@ class EmailSaveService:
         email_msg: EmailMessage,
         attachments: List[Dict],
         strict=False,
+        attachment_dir_name=None,
     ) -> List[EmailAttachment]:
         """
         Process email attachments from parsed metadata
@@ -152,7 +153,7 @@ class EmailSaveService:
 
             # Create email-specific attachment directory using message_id
             # message_id format is "email_XXXXXXXX" which is filesystem-safe
-            attachment_dir_name = email_msg.message_id
+            attachment_dir_name = attachment_dir_name or email_msg.message_id
             user_attachment_dir = os.path.join(
                 settings.EMAIL_ATTACHMENT_DIR, attachment_dir_name
             )
@@ -230,9 +231,9 @@ class EmailSaveService:
                     created_attachments.append(attachment)
 
                     logger.info(
-                        f"Attachment {filename} processed successfully, "
-                        f"size={file_size} bytes, md5={content_md5}, "
-                        f"stored at {dest_file_path}"
+                        "Attachment %s processed successfully, size=%s bytes",
+                        attachment.pk,
+                        file_size,
                     )
 
                 except SoftTimeLimitExceeded:

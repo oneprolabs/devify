@@ -39,6 +39,7 @@ BODY_BYTES = 2 * 1024 * 1024
 STAGING_BYTES = 64 * 1024 * 1024
 MAX_PARTS = 1024
 MAX_UPLOADS = 4
+RETRY_AFTER_SECONDS = 30
 STAGING_TTL = timedelta(hours=24)
 DIGEST = re.compile(r"[0-9a-f]{64}")
 WHITESPACE = re.compile(r"[ \n\r\t]*")
@@ -53,6 +54,10 @@ class UploadLimit(Exception):
 
 
 class BodyLimit(Exception):
+    pass
+
+
+class ConfigTooLarge(Exception):
     pass
 
 
@@ -277,8 +282,13 @@ def capabilities(user, space, device_id, target):
         "protocol": "desktop-sync-config/staged-v1",
         "unlimited_usernames": True,
         "config_revision": config.config_revision if config else 0,
+        "requires_revision": bool(config and config.requires_revision),
         "inline_bytes": BODY_BYTES,
         "part_bytes": BODY_BYTES,
+        "staging_bytes": STAGING_BYTES,
+        "max_parts": MAX_PARTS,
+        "max_uploads": MAX_UPLOADS,
+        "ttl_seconds": int(STAGING_TTL.total_seconds()),
     }
 
 
@@ -304,10 +314,12 @@ def start(user, space, device_id, target, mutation_id, manifest, wire_size):
         or type(manifest["base_revision"]) is not int
         or not 0 <= manifest["base_revision"] <= 2**63 - 1
         or type(manifest["parts"]) is not int
-        or not 1 <= manifest["parts"] <= MAX_PARTS
+        or manifest["parts"] < 1
         or not valid_digest(manifest["sha256"])
     ):
         _invalid("Invalid configuration manifest.")
+    if manifest["parts"] > MAX_PARTS or wire_size > STAGING_BYTES:
+        raise ConfigTooLarge
     values = _header(
         manifest["header_json"],
         target,
@@ -373,6 +385,8 @@ def put_part(user, space, device_id, target, mutation_id, index, raw):
                 raise ConfigConflict("PART_CONFLICT")
             logger.info("desktop_config part_replay bytes=%s", len(raw))
         else:
+            if upload.received_bytes + len(raw) > STAGING_BYTES:
+                raise ConfigTooLarge
             _, used = _staging_budget(scope)
             if used + len(raw) > STAGING_BYTES:
                 raise UploadLimit

@@ -17,9 +17,9 @@ class DesktopBackupConfig(models.Model):
     target = models.CharField(max_length=300)
     draft = models.JSONField(default=dict)
     completed = models.JSONField(default=dict)
-    config_revision = models.PositiveBigIntegerField(default=0)
+    config_revision = models.PositiveBigIntegerField(default=0, db_default=0)
     last_local_revision = models.PositiveBigIntegerField(null=True)
-    requires_revision = models.BooleanField(default=False)
+    requires_revision = models.BooleanField(default=False, db_default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

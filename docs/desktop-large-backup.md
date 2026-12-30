@@ -17,7 +17,14 @@ may have at most four active temporary uploads, 64 MiB combined temporary
 wire bytes and 1024 parts per upload; stages expire after 24 hours.
 A bounded periodic cleanup removes abandoned stages and records terminal
 receipts so an expired mutation cannot be resurrected. These resource
-budgets are not selection-count limits.
+budgets are not selection-count limits. The capability response includes
+`staging_bytes`, `max_parts`, `max_uploads`, `ttl_seconds` and the target's
+`requires_revision`. HTTP 413/BODY_LIMIT indicates a request is too large;
+413/CONFIG_TOO_LARGE indicates one configuration exceeds its total budget;
+429/UPLOAD_LIMIT with Retry-After: 30 is temporary combined staging pressure.
+Cancel abandoned mutation IDs using DELETE rather than waiting for expiration.
+If the device is offline or a late start request races cancellation, TTL
+cleanup remains the eventual fallback; an uncommitted stage is never active.
 
 The complete configuration is not activated until all parts validate.
 Existing small v1 requests and historical mutation receipts remain
@@ -25,6 +32,27 @@ recoverable. After the first accepted oversized or staged configuration,
 unversioned writes to that target are rejected even following a reduction
 in selections. This protects against truncation by an older binary. A
 configuration selection is not an upload or analysis permission.
+
+### Blue/green deployment and image rollback
+
+The additive 0004 migration retains database defaults for the new revision
+columns. Follow-up `spaces.0005` reapplies those defaults for databases which
+already ran the earlier 0004, and creates a MariaDB BEFORE UPDATE guard. It
+requires the migration account's normal schema/trigger DDL privileges. Old API
+images can create and update ordinary configurations while the new schema is
+live; an old update increments the storage revision and clears the cached
+local revision (legacy receipts retain the latter). If a target ever accepted
+a large or staged configuration, the database rejects old unversioned UPDATEs
+with SQLSTATE 45000. This deliberately fails closed during image rollback: a
+protected target cannot be silently reduced by an incompatible writer. The
+new server returns its ordinary 409 for unsupported client writes.
+
+Apply both migrations before exposing staged-v1. On operational rollback,
+retain the expanded schema and trigger; do not reverse the migrations or
+remove the trigger. An old API may surface a failed configuration save for
+protected targets until a compatible image is restored; other ordinary
+configuration saves remain supported. The trigger covers only configuration
+updates, not chat ingestion, message data or analysis.
 
 ## Admission and lookup performance (P1)
 

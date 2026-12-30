@@ -46,14 +46,30 @@ def _config_response(operation):
     except staging.UploadNotFound:
         return Response({"detail": "Upload not found."}, status=404)
     except staging.BodyLimit:
-        return Response({"detail": "Configuration exceeds 2 MiB."}, status=413)
+        return Response(
+            {
+                "code": "BODY_LIMIT",
+                "detail": "Configuration exceeds 2 MiB.",
+            },
+            status=413,
+        )
+    except staging.ConfigTooLarge:
+        return Response(
+            {
+                "code": "CONFIG_TOO_LARGE",
+                "detail": "Configuration exceeds total staging limits.",
+            },
+            status=413,
+        )
     except staging.UploadLimit:
         return Response(
             {
                 "code": "UPLOAD_LIMIT",
                 "detail": "Configuration staging is full.",
+                "retry_after": staging.RETRY_AFTER_SECONDS,
             },
-            status=413,
+            status=429,
+            headers={"Retry-After": str(staging.RETRY_AFTER_SECONDS)},
         )
     if result.get("code"):
         return Response(

@@ -335,6 +335,11 @@ def test_negotiated_inline_selections(fixture, count):
     query = dict(device_id="desktop", **payload["target"])
     caps = _ok(client.get(url + "/capabilities", query))
     assert caps["config_revision"] == 0 and caps["unlimited_usernames"]
+    assert caps["requires_revision"] is False
+    assert caps["staging_bytes"] == 64 * 1024 * 1024
+    assert caps["max_parts"] == 1024
+    assert caps["max_uploads"] == 4
+    assert caps["ttl_seconds"] == 86400
     payload["base_revision"] = caps["config_revision"]
     payload["payload"]["usernames"] = [f"chat-{i}" for i in range(count)]
     payload["payload"]["initial_ranges"] = {}
@@ -528,10 +533,14 @@ def test_stage_reauthorizes_device_and_limits_abandoned_uploads(fixture):
         path2, query2, manifest2, _ = _staged(
             fixture, [{"username": "b", "range": None}], mutation="another"
         )
-        assert (
-            client.put(path2 + query2, manifest2, format="json").status_code
-            == 413
-        )
+        limited = client.put(path2 + query2, manifest2, format="json")
+        assert limited.status_code == 429
+        assert limited.data["code"] == "UPLOAD_LIMIT"
+        assert limited.data["retry_after"] == 30
+        assert limited["Retry-After"] == "30"
+        assert _ok(client.delete(path + query))["cancelled"] is True
+        _ok(client.put(path2 + query2, manifest2, format="json"))
+        path, query, manifest = path2, query2, manifest2
     DesktopDevice.objects.filter(user=space.owner, device_id="desktop").update(
         status="revoked"
     )
@@ -587,7 +596,9 @@ def test_exact_body_limit_and_512_byte_identifier(fixture):
     )
     _ok(client.put(path + query, manifest, format="json"))
     body = parts[0] + " " * ((2 * 1024 * 1024) - len(parts[0].encode()))
-    assert _part(client, path, query, 0, body + " ").status_code == 413
+    too_big = _part(client, path, query, 0, body + " ")
+    assert too_big.status_code == 413
+    assert too_big.data["code"] == "BODY_LIMIT"
     _ok(_part(client, path, query, 0, body))
     _ok(
         client.post(
@@ -700,3 +711,115 @@ def test_negotiated_empty_selection_stays_empty(fixture):
     row = DesktopBackupConfig.objects.get()
     assert row.completed["usernames"] == []
     assert row.completed["initial_ranges"] == {}
+
+
+def test_staging_distinguishes_single_config_and_combined_budget(fixture):
+    from unittest.mock import patch
+
+    from spaces.models import DesktopConfigUpload
+
+    client, space, _ = fixture
+    path, query, manifest, parts = _staged(
+        fixture, [{"username": "a", "range": None}]
+    )
+    with patch("spaces.services.desktop_config_staging.MAX_PARTS", 0):
+        result = client.put(path + query, manifest, format="json")
+        assert result.status_code == 413
+        assert result.data["code"] == "CONFIG_TOO_LARGE"
+    _ok(client.put(path + query, manifest, format="json"))
+    first = DesktopConfigUpload.objects.get()
+    path2, query2, manifest2, parts2 = _staged(
+        fixture, [{"username": "b", "range": None}], mutation="another"
+    )
+    _ok(client.put(path2 + query2, manifest2, format="json"))
+    second = DesktopConfigUpload.objects.get(mutation_id="another")
+    single_bytes = first.received_bytes + len(parts[0].encode())
+    with patch(
+        "spaces.services.desktop_config_staging.STAGING_BYTES",
+        single_bytes - 1,
+    ):
+        result = _part(client, path, query, 0, parts[0])
+        assert result.status_code == 413
+        assert result.data["code"] == "CONFIG_TOO_LARGE"
+    # Either stage fits on its own; the sum is temporarily full.
+    budget = max(single_bytes, second.received_bytes + len(parts2[0].encode()))
+    with patch("spaces.services.desktop_config_staging.STAGING_BYTES", budget):
+        result = _part(client, path, query, 0, parts[0])
+        assert result.status_code == 429
+        assert result.data["code"] == "UPLOAD_LIMIT"
+        assert result["Retry-After"] == "30"
+        _ok(client.delete(path2 + query2))
+        _ok(_part(client, path, query, 0, parts[0]))
+        # Replaying a stored part remains idempotent when at the quota.
+        _ok(_part(client, path, query, 0, parts[0]))
+
+
+def test_old_database_writer_cannot_overwrite_protected_config(fixture):
+    from django.db import DatabaseError, connection, transaction
+    from django.db.migrations.loader import MigrationLoader
+    from django.utils import timezone
+
+    # Use the exact old migration-state model: its INSERT and UPDATE cannot
+    # mention the new columns, even when they exist in the physical schema.
+    old_apps = (
+        MigrationLoader(connection)
+        .project_state(
+            [("spaces", "0003_desktopbackupconfig_desktopconfigreceipt")]
+        )
+        .apps
+    )
+    legacy_model = old_apps.get_model("spaces", "DesktopBackupConfig")
+    client, space, payload = fixture
+    legacy, created = legacy_model.objects.get_or_create(
+        user_id=space.owner_id,
+        space_id=space.pk,
+        device_id="desktop",
+        target="wechat:local-source",
+    )
+    assert created
+    current = DesktopBackupConfig.objects.get(pk=legacy.pk)
+    assert current.config_revision == 0
+    assert current.requires_revision is False
+    legacy.completed = payload["payload"]
+    legacy.save(update_fields=("completed", "draft", "updated_at"))
+    current.refresh_from_db()
+    assert current.config_revision == 1
+    assert current.last_local_revision is None
+    url = f"/api/v1/spaces/{space.pk}/desktop/sync-config"
+    payload.update(base_revision=0)
+    assert (
+        client.put(url, payload, format="json").data["code"]
+        == "VERSION_CONFLICT"
+    )
+    payload.update(base_revision=1)
+    payload["payload"]["usernames"] = [f"chat-{i}" for i in range(1001)]
+    payload["payload"]["initial_ranges"] = {}
+    assert _ok(client.put(url, payload, format="json"))["config_revision"] == 2
+    caps = _ok(
+        client.get(
+            url + "/capabilities",
+            dict(device_id="desktop", **payload["target"]),
+        )
+    )
+    assert caps["requires_revision"] is True
+    legacy.refresh_from_db()
+    legacy.completed = {"usernames": ["one"]}
+    with pytest.raises(DatabaseError, match="requires revision"):
+        with transaction.atomic():
+            legacy.save(update_fields=("completed", "draft", "updated_at"))
+    current.refresh_from_db()
+    assert current.completed == payload["payload"]
+    assert current.config_revision == 2
+    assert current.requires_revision is True
+    # Even after a legitimate reduction, the old rollback writer stays blocked.
+    payload.update(base_revision=2, local_revision=2, mutation_id="shrink")
+    payload["payload"]["usernames"] = ["one"]
+    assert _ok(client.put(url, payload, format="json"))["config_revision"] == 3
+    with pytest.raises(DatabaseError, match="requires revision"):
+        with transaction.atomic():
+            legacy_model.objects.filter(pk=current.pk).update(
+                completed={"usernames": []}, updated_at=timezone.now()
+            )
+    current.refresh_from_db()
+    assert current.completed["usernames"] == ["one"]
+    assert current.config_revision == 3

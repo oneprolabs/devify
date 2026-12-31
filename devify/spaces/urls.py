@@ -1,7 +1,11 @@
-from django.urls import path
+from django.urls import path, register_converter
 
 from spaces.views import (
+    DesktopBackupCapabilitiesAPIView,
+    DesktopBackupCommitAPIView,
     DesktopBackupConfigAPIView,
+    DesktopBackupPartAPIView,
+    DesktopBackupUploadAPIView,
     DesktopConversationLookupAPIView,
     DesktopMessageKeysAPIView,
     OwnerlessSpaceListAPIView,
@@ -20,7 +24,44 @@ from spaces.views import (
     SpaceWorkflowConfigAPIView,
 )
 
+
+class MutationIdConverter:
+    regex = r"[A-Za-z0-9_.-]{1,100}"
+
+    def to_python(self, value):
+        return value
+
+    def to_url(self, value):
+        return value
+
+
+register_converter(MutationIdConverter, "backup_mutation")
+
+
 urlpatterns = [
+    path(
+        "spaces/<uuid:space_id>/desktop/sync-config/capabilities",
+        DesktopBackupCapabilitiesAPIView.as_view(),
+        name="desktop-backup-capabilities",
+    ),
+    path(
+        "spaces/<uuid:space_id>/desktop/sync-config/uploads/"
+        "<backup_mutation:mutation_id>",
+        DesktopBackupUploadAPIView.as_view(),
+        name="desktop-backup-upload",
+    ),
+    path(
+        "spaces/<uuid:space_id>/desktop/sync-config/uploads/"
+        "<backup_mutation:mutation_id>/parts/<int:index>",
+        DesktopBackupPartAPIView.as_view(),
+        name="desktop-backup-part",
+    ),
+    path(
+        "spaces/<uuid:space_id>/desktop/sync-config/uploads/"
+        "<backup_mutation:mutation_id>/commit",
+        DesktopBackupCommitAPIView.as_view(),
+        name="desktop-backup-commit",
+    ),
     path(
         "spaces/<uuid:space_id>/desktop/conversation",
         DesktopConversationLookupAPIView.as_view(),

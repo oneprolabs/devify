@@ -3,7 +3,9 @@
 from spaces.models.audit import SpaceAuditLog, SpaceTakeover
 from spaces.models.desktop_backup import (
     DesktopBackupConfig,
+    DesktopConfigPart,
     DesktopConfigReceipt,
+    DesktopConfigUpload,
 )
 from spaces.models.membership import SpaceMembership
 from spaces.models.policy import SpacePolicy, SpaceQuota
@@ -28,4 +30,6 @@ __all__ = [
     "SpaceQuota",
     "DesktopBackupConfig",
     "DesktopConfigReceipt",
+    "DesktopConfigPart",
+    "DesktopConfigUpload",
 ]

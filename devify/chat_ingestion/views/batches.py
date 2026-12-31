@@ -14,6 +14,10 @@ from chat_ingestion.serializers import (
     UploadBatchSyncSerializer,
 )
 from chat_ingestion.services import RevokeRejected, revoke_upload
+from chat_ingestion.services.backpressure import (
+    RETRY_AFTER_SECONDS,
+    scheduled_upload_backlog_full,
+)
 from chat_ingestion.services.devices import _resolve_upload_device
 from chat_ingestion.services.idempotency import _idempotency_conflicts
 from chat_ingestion.services.queries import (
@@ -52,9 +56,7 @@ class UploadBatchCreateAPIView(APIView):
         if batch_ids:
             ids = batch_ids.split(",")
             if len(ids) > 100 or any(
-                not value.isascii()
-                or not value.isdigit()
-                or len(value) > 18
+                not value.isascii() or not value.isdigit() or len(value) > 18
                 for value in ids
             ):
                 return Response({"detail": "Invalid batch IDs."}, status=400)
@@ -82,9 +84,7 @@ class UploadBatchCreateAPIView(APIView):
             image_counts = _image_counts(page)
             analysis_summaries = _analysis_summaries(page)
             for batch in page:
-                batch.conversation_count = conversation_counts.get(
-                    batch.pk, 0
-                )
+                batch.conversation_count = conversation_counts.get(batch.pk, 0)
                 batch.image_count = image_counts.get(batch.pk, 0)
                 batch.analysis_summary = analysis_summaries.get(batch.pk)
             serializer = (
@@ -163,6 +163,20 @@ class UploadBatchCreateAPIView(APIView):
         quota_error = check_storage_quota(space, values.get("archive_size"))
         if quota_error:
             return Response({"detail": quota_error}, status=413)
+        if values[
+            "trigger"
+        ] == UploadBatch.Trigger.SCHEDULED and scheduled_upload_backlog_full(
+            space, request.user
+        ):
+            return Response(
+                {
+                    "code": "UPLOAD_BACKLOG",
+                    "detail": "Scheduled upload queue is busy; retry later.",
+                    "retry_after": RETRY_AFTER_SECONDS,
+                },
+                status=429,
+                headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            )
         source = get_or_create_upload_source(
             space=space,
             actor=request.user,

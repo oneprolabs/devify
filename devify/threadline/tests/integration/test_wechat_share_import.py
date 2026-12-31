@@ -10,11 +10,13 @@ from unittest.mock import patch
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection
+from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 
 from threadline.models import EmailAttachment, EmailMessage
 from threadline.services.processing_control import set_processing_paused
+from threadline.utils.email.service import EmailSaveService
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db(transaction=True)]
 BODY = "任务\n\n保留原文换行 [图片]\n编号见图"
@@ -93,6 +95,55 @@ def test_complete_record_and_files_are_committed_before_queue(owner):
         assert repeated.data["data"]["uuid"] == data["uuid"]
         queue.assert_called_once()
     assert EmailMessage.objects.filter(user=owner).count() == 1
+
+
+def test_image_analysis_uses_current_share_context(owner, tmp_path):
+    picture = image_bytes()
+    source = tmp_path / "source.png"
+    source.write_bytes(picture)
+    metadata = {
+        "filename": source.name,
+        "file_path": str(source),
+        "content_type": "image/png",
+        "file_size": len(picture),
+    }
+
+    def mail_attachment(message_id):
+        email = EmailMessage.objects.create(
+            user=owner, message_id=message_id, received_at=timezone.now()
+        )
+        return EmailSaveService().process_attachments(
+            owner.pk, email, [metadata], strict=True
+        )[0]
+
+    mail = mail_attachment("first-mail")
+    mail.llm_content = "Meaning in the original email"
+    mail.ocr_content = "Original email OCR"
+    mail.save()
+    with patch(QUEUE):
+        first = submit(owner, images=(picture,))
+        assert first.status_code == 201
+        attachment = EmailAttachment.objects.get(
+            email_message__uuid=first.data["data"]["uuid"]
+        )
+        assert attachment.llm_content is None
+        assert attachment.ocr_content is None
+        attachment.llm_content = "Meaning in the first share"
+        attachment.ocr_content = "First share OCR"
+        attachment.save()
+
+        second = submit(owner, "A different task", images=(picture,))
+        assert second.status_code == 201
+        attachment = EmailAttachment.objects.get(
+            email_message__uuid=second.data["data"]["uuid"]
+        )
+        assert attachment.llm_content is None
+        assert attachment.ocr_content is None
+        assert Path(attachment.file_path).read_bytes() == picture
+
+    later_mail = mail_attachment("later-mail")
+    assert later_mail.llm_content == mail.llm_content
+    assert later_mail.ocr_content == mail.ocr_content
 
 
 def test_scope_is_user_and_same_key_different_content_is_conflict(

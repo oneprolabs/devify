@@ -79,6 +79,12 @@ failure after commit. API and worker must mount the same
 Keep the 33 MiB request limit in the app and configure the external gateway
 to accept that bounded request size.
 
+Blue/green deploys apply migrations and wait for the new default
+`devify-worker` to respond before exposing the new API. A rollback to an API
+that predates WeChat shares retains the running share-compatible Worker.
+This lets it finish queued shares and handle retries of existing shares
+while the previous API serves traffic.
+
 The record belongs to the authenticated user's existing personal space and
 retains a durable source receipt. Synthetic mail addresses only satisfy
 legacy Threadline schema; they are not original message authors. The existing

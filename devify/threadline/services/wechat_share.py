@@ -302,6 +302,8 @@ def receive_share(user, text, key, files):
                         attachments,
                         strict=True,
                         attachment_dir_name=name,
+                        # Image interpretation uses this share's chat context.
+                        reuse_analysis=False,
                     )
                 receipt = WeChatShareReceipt.objects.create(
                     user=user,

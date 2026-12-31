@@ -647,6 +647,27 @@ class EmailMessage(models.Model):
         super().save(*args, **kwargs)
 
 
+class WeChatShareReceipt(models.Model):
+    """Durable personal-space receipt for an explicit WeChat share."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    fingerprint = models.CharField(max_length=64)
+    email_message = models.OneToOneField(
+        EmailMessage,
+        on_delete=models.CASCADE,
+        related_name="wechat_share_receipt",
+    )
+    attachment_count = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "fingerprint"),
+                name="threadline_wechat_share_receipt_key",
+            ),
+        ]
+
+
 class EmailAttachment(models.Model):
     """
     Email attachments without status field.

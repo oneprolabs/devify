@@ -485,6 +485,15 @@ bluegreen_deploy() {
     fi
     log "devify-api-${next} is healthy"
 
+    # The default queue also carries explicit WeChat shares. An old
+    # consumer would process them as ordinary email.
+    local previous_worker_tag
+    previous_worker_tag="$(threadline_worker_tag)"
+    if ! start_threadline_worker "devify-api-${next}"; then
+        restore_threadline_worker "${previous_worker_tag}"
+        die "Threadline worker did not become ready; deploy aborted before traffic switch."
+    fi
+
     # devify-home + nginx must be up before switching traffic.
     compose up -d devify-home
     compose up -d nginx
@@ -514,7 +523,7 @@ bluegreen_deploy() {
 
     # Non-colored app services: ordinary rolling restart. Celery graceful-drain
     # settings mean in-flight tasks finish before the old process exits.
-    compose up -d devify-worker devify-chat-worker devify-analysis-worker devify-scheduler
+    compose up -d devify-scheduler
     compose ps
 }
 
@@ -577,6 +586,57 @@ restore_analysis_workers() {
     fi
 }
 
+threadline_worker_tag() {
+    local image
+    image="$(docker inspect -f '{{.Config.Image}}' devify-worker 2>/dev/null)" || return 0
+    printf '%s\n' "${image##*:}"
+}
+
+wait_for_threadline_worker() {
+    local hostname attempt
+    hostname="$(docker inspect -f '{{.Config.Hostname}}' devify-worker)" || return 1
+    for attempt in 1 2 3 4 5 6; do
+        if docker exec devify-worker celery -A core inspect ping \
+            -d "celery@${hostname}" --timeout=5; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+start_threadline_worker() {
+    local api="${1:-}" api_image worker_image
+    compose up -d devify-worker || return 1
+    if [ -n "${api}" ]; then
+        api_image="$(docker inspect -f '{{.Image}}' "${api}")" || return 1
+        worker_image="$(docker inspect -f '{{.Image}}' devify-worker)" || return 1
+        if [ "${worker_image}" != "${api_image}" ]; then
+            log "Threadline worker image differs from ${api}."
+            return 1
+        fi
+    fi
+    wait_for_threadline_worker
+}
+
+restore_threadline_worker() {
+    local tag="$1"
+    if [ -n "${tag}" ]; then
+        if ! DEVIFY_IMAGE_TAG="${tag}" start_threadline_worker; then
+            log "WARNING: could not restore Threadline worker at version ${tag}."
+        fi
+    fi
+}
+
+threadline_share_support() {
+    docker exec "$1" sh -c '
+        if [ -f /opt/devify/threadline/services/wechat_share.py ]; then
+            echo yes
+        else
+            echo no
+        fi'
+}
+
 rollback_stack() {
     acquire_deploy_lock
     check_requirements
@@ -599,10 +659,11 @@ rollback_stack() {
     # Check using the CURRENT API, before starting an old deferred-input consumer.
     local api current_image current_tag=""
     api="devify-api-${active}"
-    docker exec "${api}" test -d /opt/devify/chat_analysis || \
+    docker exec "${api}" sh -c 'test -d /opt/devify/chat_analysis' || \
         die "Cannot inspect current analysis code; rollback aborted."
-    if docker exec "${api}" test -f \
-        /opt/devify/chat_analysis/management/commands/check_analysis_handoff.py; then
+    if docker exec "${api}" sh -c '
+        test -f /opt/devify/chat_analysis/management/commands/check_analysis_handoff.py
+    '; then
         current_image="$(docker inspect -f '{{.Config.Image}}' "${api}")"
         current_tag="${current_image##*:}"
         export DEVIFY_IMAGE_TAG="${current_tag}"
@@ -628,15 +689,34 @@ rollback_stack() {
         restore_analysis_workers "${current_tag}"
         die "devify-api-${target} never became healthy; rollback aborted, ${active} stays live"
     fi
+    local previous_worker_tag target_share_support worker_share_support
+    previous_worker_tag="$(threadline_worker_tag)"
+    # A pre-share API can serve ordinary Threadline traffic with a newer
+    # consumer. Keep that consumer across the rollback: it may still have
+    # in-flight shares, and existing shares can be retried through the old API.
+    if ! target_share_support="$(threadline_share_support "devify-api-${target}")" ||
+        ! worker_share_support="$(threadline_share_support devify-worker)"; then
+        restore_analysis_workers "${current_tag}"
+        die "Cannot verify Threadline share support; ${active} stays live."
+    fi
+    if [ "${target_share_support}" = no ] && [ "${worker_share_support}" = yes ]; then
+        log "Keeping the WeChat-share-compatible Threadline worker at ${previous_worker_tag}."
+        if ! wait_for_threadline_worker; then
+            restore_analysis_workers "${current_tag}"
+            die "Retained Threadline worker did not respond; ${active} stays live."
+        fi
+    elif ! start_threadline_worker "devify-api-${target}"; then
+        restore_threadline_worker "${previous_worker_tag}"
+        restore_analysis_workers "${current_tag}"
+        die "Rollback Threadline worker did not become ready; ${active} stays live."
+    fi
     switch_traffic "${active}" "${target}"
     echo "${target}" > "${DEPLOY_ROOT}/.active_color"
 
-    # The colored services are only half the deploy. Without this the API
-    # returns to ${rbtag} and the workers keep running the version being
-    # rolled away from, against the same database. DEVIFY_IMAGE_TAG is
-    # already exported above, so this recreates them at ${rbtag} too.
-    log "Rolling devify-worker / devify-scheduler back to ${rbtag}..."
-    compose up -d devify-worker devify-chat-worker devify-analysis-worker devify-scheduler
+    # DEVIFY_IMAGE_TAG pins the dedicated workers and scheduler to the
+    # rollback version. The default consumer was handled before the switch.
+    log "Rolling dedicated workers and scheduler back to ${rbtag}..."
+    compose up -d devify-chat-worker devify-analysis-worker devify-scheduler
 
     log "Rolled back: active color is now ${target}. ${active} left running for inspection."
 }

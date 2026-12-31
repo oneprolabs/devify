@@ -64,6 +64,7 @@ from .views.space_email import (
     SpaceEmailDetailAPIView,
     SpaceEmailListAPIView,
 )
+from .views.wechat_share import WeChatShareAPIView
 
 # URL patterns for Threadline API endpoints
 urlpatterns = [
@@ -170,6 +171,11 @@ urlpatterns = [
     # Threadlines endpoints (EmailMessage with attachments)
     path(
         "threadlines", EmailMessageAPIView.as_view(), name="threadlines-list"
+    ),
+    path(
+        "threadlines/wechat-share",
+        WeChatShareAPIView.as_view(),
+        name="threadlines-wechat-share",
     ),
     path(
         "threadlines/stats",

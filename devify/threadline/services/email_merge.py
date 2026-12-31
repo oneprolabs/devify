@@ -81,6 +81,12 @@ class EmailMergeService:
             )
             return MergeDecision(target=canonical, reason=email.merge_reason)
 
+        # An explicit WeChat share is one independent user-selected batch.
+        # Its synthetic headers and receipt time are not evidence of a
+        # relation to another share or email.
+        if hasattr(email, "wechat_share_receipt"):
+            return MergeDecision(target=None)
+
         # Find older canonical candidates that appear to belong to the same
         # conversation cluster as the current email.
         matched_sources = self._find_merge_sources(email)
@@ -554,6 +560,7 @@ class EmailMergeService:
                 received_at__lte=window_end,
             )
             .exclude(pk=email.pk)
+            .filter(wechat_share_receipt__isnull=True)
             .order_by("received_at", "id")
         )
 

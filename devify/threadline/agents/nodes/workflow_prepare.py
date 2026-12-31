@@ -12,19 +12,19 @@ from django.conf import settings as django_settings
 from django.core.exceptions import ObjectDoesNotExist
 
 from billing.services.subscription_service import SubscriptionService
-from threadline.agents.nodes.base_node import BaseLangGraphNode
 from threadline.agents.email_state import EmailState
+from threadline.agents.nodes.base_node import BaseLangGraphNode
 from threadline.agents.progress import (
     build_workflow_progress_plan,
     estimate_prepare_workflow_units,
 )
-from threadline.models import EmailMessage, Issue, Settings, EmailTodo
-from threadline.state_machine import EmailStatus
+from threadline.models import EmailMessage, EmailTodo, Issue, Settings
 from threadline.services.workflow_config import (
     resolve_threadline_image_llm_config,
     resolve_threadline_llm_config,
     resolve_threadline_text_llm_config,
 )
+from threadline.state_machine import EmailStatus
 from threadline.utils.issues.merge_policy import (
     get_issue_merge_policy,
     is_retry_trigger_source,
@@ -492,6 +492,10 @@ class WorkflowPrepareNode(BaseLangGraphNode):
             "id": str(self.email.id),
             "user_id": str(self.email.user_id),
             "message_id": self.email.message_id,
+            "source": (
+                "wechat_share" if hasattr(self.email, "wechat_share_receipt")
+                else "email"
+            ),
             "subject": self.email.subject,
             "sender": self.email.sender,
             "recipients": self.email.recipients,

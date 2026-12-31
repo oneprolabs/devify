@@ -53,6 +53,7 @@ class EmailState(TypedDict, total=False):
     sender: str
     recipients: str
     received_at: str
+    source: str
     html_content: str
     text_content: str
 

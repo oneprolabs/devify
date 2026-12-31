@@ -8,7 +8,6 @@ information. It operates purely on State without database access.
 import logging
 import re
 import time
-from typing import Dict, Any
 
 from core.tracking import LLMTracker
 from threadline.agents.email_state import EmailState, add_node_error
@@ -62,7 +61,14 @@ class LLMEmailNode(BaseLangGraphNode):
             return False
 
         text_content = (state.get("text_content") or "").strip()
-        if not text_content:
+        if not text_content and not (
+            state.get("source") == "wechat_share"
+            and any(
+                att.get("llm_content")
+                for att in (state.get("attachments") or [])
+                if att.get("is_image")
+            )
+        ):
             logger.warning(
                 "No email text content available for LLM processing"
             )
@@ -90,15 +96,20 @@ class LLMEmailNode(BaseLangGraphNode):
 
         if not force and llm_content:
             logger.info(
-                f"Email already has LLM content, skipping in normal mode"
+                "Email already has LLM content, skipping in normal mode"
             )
             return state
 
-        content_with_attachment_content = (
-            self._replace_image_placeholders_with_ocr(
-                text_content, state.get("attachments", [])
+        if state.get("source") == "wechat_share":
+            # WeChat's text does not identify the sender/time of each message
+            # or reliably associate images with a particular line.
+            content_with_attachment_content = self._wechat_share_content(state)
+        else:
+            content_with_attachment_content = (
+                self._replace_image_placeholders_with_ocr(
+                    text_content, state.get("attachments", [])
+                )
             )
-        )
 
         prompt_config = state.get("prompt_config")
         if not prompt_config:
@@ -134,7 +145,7 @@ class LLMEmailNode(BaseLangGraphNode):
                 attachment_count=attachment_count,
             )
 
-            logger.debug(f"Before LLM call: {content_with_attachment_content}")
+            logger.debug("LLM input prepared (content omitted)")
             started_at = time.monotonic()
             self._record_progress_step(
                 self.workflow_stage,
@@ -153,7 +164,7 @@ class LLMEmailNode(BaseLangGraphNode):
                 model_uuid=text_llm_config_uuid,
             )
             elapsed = time.monotonic() - started_at
-            logger.debug(f"After LLM call: {llm_result}")
+            logger.debug("LLM response received (content omitted)")
             usage_model = (
                 usage.get("model") if isinstance(usage, dict) else "unknown"
             )
@@ -217,6 +228,26 @@ class LLMEmailNode(BaseLangGraphNode):
             )
             updated_state["llm_content"] = ""
             return updated_state
+
+    def _wechat_share_content(self, state: EmailState) -> str:
+        """Attach analyzed images to the entire share, not guessed messages."""
+        sections = [
+            "Source: user-confirmed WeChat share. Per-message authors and "
+            "original send times may be absent. Do not invent them or "
+            "attribute any message to the importer. Images are associated "
+            "with the entire share, not a specific line.",
+            "Original chat text:\n" + (state.get("text_content") or ""),
+        ]
+        for index, item in enumerate(state.get("attachments") or [], 1):
+            if not item.get("is_image"):
+                continue
+            evidence = item.get("llm_content") or item.get("ocr_content")
+            if evidence:
+                # Use a generated reference rather than guessing by filename.
+                sections.append(
+                    f"Image evidence {index} (whole share):\n{evidence}"
+                )
+        return "\n\n".join(sections)
 
     def _replace_image_placeholders_with_ocr(
         self, content: str, attachments: list

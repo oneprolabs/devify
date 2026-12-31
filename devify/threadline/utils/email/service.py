@@ -132,6 +132,9 @@ class EmailSaveService:
         email_msg: EmailMessage,
         attachments: List[Dict],
         strict=False,
+        attachment_dir_name=None,
+        *,
+        reuse_analysis: bool = True,
     ) -> List[EmailAttachment]:
         """
         Process email attachments from parsed metadata
@@ -152,7 +155,7 @@ class EmailSaveService:
 
             # Create email-specific attachment directory using message_id
             # message_id format is "email_XXXXXXXX" which is filesystem-safe
-            attachment_dir_name = email_msg.message_id
+            attachment_dir_name = attachment_dir_name or email_msg.message_id
             user_attachment_dir = os.path.join(
                 settings.EMAIL_ATTACHMENT_DIR, attachment_dir_name
             )
@@ -202,7 +205,7 @@ class EmailSaveService:
                         content_md5=content_md5,
                     )
                     cached_content = self._extract_cached_content(
-                        cached_attachment
+                        cached_attachment if reuse_analysis else None
                     )
                     self._materialize_attachment_file(
                         source_file_path=source_file_path,
@@ -230,9 +233,9 @@ class EmailSaveService:
                     created_attachments.append(attachment)
 
                     logger.info(
-                        f"Attachment {filename} processed successfully, "
-                        f"size={file_size} bytes, md5={content_md5}, "
-                        f"stored at {dest_file_path}"
+                        "Attachment %s processed successfully, size=%s bytes",
+                        attachment.pk,
+                        file_size,
                     )
 
                 except SoftTimeLimitExceeded:
@@ -278,12 +281,13 @@ class EmailSaveService:
         if not content_md5:
             return None
 
+        legacy_attachments = EmailAttachment.objects.filter(
+            user_id=user_id,
+            content_md5=content_md5,
+            email_message__wechat_share_receipt__isnull=True,
+        )
         cached_attachment = (
-            EmailAttachment.objects.filter(
-                user_id=user_id,
-                content_md5=content_md5,
-                llm_content__isnull=False,
-            )
+            legacy_attachments.filter(llm_content__isnull=False)
             .exclude(llm_content="")
             .order_by("-updated_at", "-id")
             .first()
@@ -292,11 +296,7 @@ class EmailSaveService:
             return cached_attachment
 
         return (
-            EmailAttachment.objects.filter(
-                user_id=user_id,
-                content_md5=content_md5,
-                ocr_content__isnull=False,
-            )
+            legacy_attachments.filter(ocr_content__isnull=False)
             .exclude(ocr_content="")
             .order_by("-updated_at", "-id")
             .first()

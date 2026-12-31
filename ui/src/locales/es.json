@@ -236,6 +236,13 @@
     "sortByPriority": "Prioridad",
     "viewDetails": "Ver detalles",
     "from": "De",
+    "detail": {
+      "source": "Origen",
+      "wechatShare": "Compartido desde WeChat",
+      "originalSender": "Remitente original",
+      "unknownSender": "Desconocido",
+      "importedAt": "Importado el"
+    },
     "to": "Para",
     "received": "Recibido",
     "attachments": "{count} archivos adjuntos",

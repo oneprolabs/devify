@@ -112,8 +112,12 @@
         </svg>
         <span class="hidden sm:inline">{{ t('chats.title') }}</span>
       </button>
-      <span class="hidden text-[calc(12.5px*var(--fs))] text-ink-4 sm:inline">/</span>
-      <span class="min-w-0 flex-1 truncate text-[calc(13px*var(--fs))] text-ink-2 md:max-w-80">
+      <span class="hidden text-[calc(12.5px*var(--fs))] text-ink-4 sm:inline"
+        >/</span
+      >
+      <span
+        class="min-w-0 flex-1 truncate text-[calc(13px*var(--fs))] text-ink-2 md:max-w-80"
+      >
         {{ headerTitle }}
       </span>
     </template>
@@ -139,11 +143,7 @@
     <span class="block h-0.5 w-1/3 animate-drawer-progress bg-accent"></span>
   </div>
 
-  <DetailSkeleton
-    v-if="loading && seed"
-    :seed="seed"
-    :variant="variant"
-  />
+  <DetailSkeleton v-if="loading && seed" :seed="seed" :variant="variant" />
 
   <div
     v-else-if="loading"
@@ -288,7 +288,9 @@
       <!-- The phone has no side column, so the sender, time and pipeline
            move up under the title where they stay visible. -->
       <div class="flex flex-col gap-2 md:hidden">
-        <p class="font-mono text-[calc(11px*var(--fs))] text-ink-4">{{ mobileMetaLine }}</p>
+        <p class="font-mono text-[calc(11px*var(--fs))] text-ink-4">
+          {{ mobileMetaLine }}
+        </p>
         <div class="flex gap-1">
           <span
             v-for="index in 4"
@@ -754,10 +756,16 @@ const handleRetryClick = () =>
   polling.handleRetryClick(isProcessing.value, deleting.value)
 
 const mobileMetaLine = computed(() => {
-  const parts = [
-    threadline.value?.sender,
-    formatDate(threadline.value?.received_at || threadline.value?.created_at)
-  ]
+  const item = threadline.value
+  const date = formatDate(item?.received_at || item?.created_at)
+  const parts =
+    item?.source === 'wechat_share'
+      ? [
+          t('chats.detail.wechatShare'),
+          `${t('chats.detail.originalSender')}: ${t('chats.detail.unknownSender')}`,
+          `${t('chats.detail.importedAt')}: ${date}`
+        ]
+      : [item?.sender, date]
   const files = threadline.value?.attachments?.length
   if (files) {
     parts.push(t('chats.attachmentsShort', { count: files }))
